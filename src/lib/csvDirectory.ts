@@ -199,6 +199,46 @@ export const MAIN_CATEGORY_PRESETS: MainCategoryPreset[] = [
     description: 'صالات الجيم واللياقة البدنية والأكاديميات الرياضية',
   },
   {
+    id: 'cat-delivery',
+    name: 'الدليفري',
+    slug: 'delivery',
+    iconKey: 'bike',
+    bgColor: '#e6f4ec',
+    iconColor: '#0f5132',
+    templateType: 'general',
+    aliases: [
+      'الدليفري',
+      'دليفري',
+      'الدليفري الموحد',
+      'دليفري وتوصيل',
+      'توصيل',
+      'التوصيل',
+      'توصيل ومشاوير',
+      'توصيل طلبات',
+    ],
+    description: 'دليل مناديب التوصيل والدليفري وشحن الطرود بمركز أبوحمص',
+  },
+  {
+    id: 'cat-emergency',
+    name: 'الطوارئ',
+    slug: 'emergency',
+    iconKey: 'shield-alert',
+    bgColor: '#fee2e2',
+    iconColor: '#dc2626',
+    templateType: 'general',
+    aliases: [
+      'الطوارئ',
+      'طوارئ',
+      'الطواريء',
+      'طواريء',
+      'طوارئ وسند',
+      'طوارئ 24 ساعة',
+      'إسعاف وطوارئ',
+      'خدمات الطوارئ',
+    ],
+    description: 'أطباء الطوارئ والتمريض المنزلي والإسعاف والخدمات العاجلة على مدار الساعة',
+  },
+  {
     id: 'cat-misc-services',
     name: 'خدمات وأنشطة متنوعة',
     slug: 'misc-services',
@@ -243,6 +283,8 @@ const KEYWORD_ICON_RULES: Array<{ pattern: RegExp; iconKey: string }> = [
   { pattern: /سمك|اسماك/, iconKey: 'fish' },
   { pattern: /كهرباء|اضاءه|اناره/, iconKey: 'zap' },
   { pattern: /دهان|ديكور|بويات/, iconKey: 'paintbrush' },
+  { pattern: /دليفري|توصيل|مشاوير|طرود|شحن/, iconKey: 'bike' },
+  { pattern: /طواري|اسعاف|نجده|تمريض منزلي/, iconKey: 'shield-alert' },
 ];
 
 /** Deterministic 32-bit FNV-1a hash returning lowercase base-36 token */
@@ -284,6 +326,39 @@ export function findCategoryPresetByName(rawName: string): MainCategoryPreset | 
     if (normalizeArabic(preset.name) === norm) return true;
     return preset.aliases.some((alias) => normalizeArabic(alias) === norm);
   });
+}
+
+export function findCategoryPresetBySlug(slug: string): MainCategoryPreset | undefined {
+  const clean = slug.trim();
+  if (!clean) return undefined;
+  return MAIN_CATEGORY_PRESETS.find((preset) => preset.slug === clean);
+}
+
+/**
+ * Matches a Place against a target category slug using `categorySlug`, `categoryId`,
+ * or Arabic-normalized `mainCategoryName` (e.g. "دليفري"/"الدليفري" -> `delivery`,
+ * "طوارئ"/"الطوارئ"/"الطواريء" -> `emergency`).
+ */
+export function matchesCategorySlugOrMainName(
+  place: Pick<Place, 'categorySlug' | 'categoryId' | 'mainCategoryName'>,
+  targetSlug: string,
+  category?: Category
+): boolean {
+  const cleanTargetSlug = targetSlug.trim();
+  if (!cleanTargetSlug) return false;
+  if (place.categorySlug === cleanTargetSlug) return true;
+  if (category && place.categoryId === category.id) return true;
+
+  const rawMain = (place.mainCategoryName || '').trim();
+  if (!rawMain) return false;
+
+  const normMain = normalizeArabic(rawMain);
+  if (category && normalizeArabic(category.name) === normMain) return true;
+
+  const preset = findCategoryPresetByName(rawMain);
+  if (preset && preset.slug === cleanTargetSlug) return true;
+
+  return false;
 }
 
 export function inferDefaultCategoryStyle(name: string): {
@@ -356,10 +431,7 @@ export function resolveOrCreateCategoryFromMainName(
       return { category: existingBySlug, isNew: false };
     }
     return {
-      category: {
-        ...buildCategoryFromPreset(preset, existingCategories.length + 1),
-        name: cleaned,
-      },
+      category: buildCategoryFromPreset(preset, existingCategories.length + 1),
       isNew: true,
     };
   }
@@ -1046,4 +1118,8 @@ export const UNIFIED_CSV_SAMPLE = [
   'معرض النور للأثاث المودرن,المنزل والأثاث,أثاث مودرن وغرف نوم,الطريق الزراعي السريع - مدخل أبوحمص,01233445566,,يومياً 10 صباحاً - 10 مساءً,4.6,',
   'أتيليه وبيوتي سنتر لمسة,تجميل وعطور,ميكب آرتست وعرائس,شارع الجمهورية - أبوحمص,01555667788,,,,',
   'معمل الدقة للتحاليل الطبية,خدمات طبية ومعامل,تحاليل طبية,شارع المستشفى المركزي - أبوحمص,01099887766,,السبت للخميس 8 صباحاً - 10 مساءً,4.9,',
+  'كابتن محمود السريع للتوصيل,الدليفري,توصيل طلبات ومطاعم,بندر أبوحمص والقرى المجاورة,01044332211,,يومياً 9 صباحاً - 2 صباحاً,4.8,',
+  'مكتب البرق لشحن الطرود,الدليفري,شحن وتوصيل طرود,ميدان المحطة - أبوحمص,01155443322,,يومياً 10 صباحاً - 10 مساءً,4.7,',
+  'د. سامح فؤاد - كشف منزلي طوارئ,الطوارئ,أطباء طوارئ,بندر أبوحمص وقرية بركة غطاس,01266778899,,24 ساعة,4.9,',
+  'تمريض منزلي سريع - أ. سارة,الطوارئ,تمريض منزلي وطوارئ,جميع مناطق مركز أبوحمص,01088776655,,24 ساعة,4.8,',
 ].join('\n');

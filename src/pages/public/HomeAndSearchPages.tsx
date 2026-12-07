@@ -55,10 +55,13 @@ import {
   PromoFilterChipsBar,
   sortPlacesByPromoPriority,
 } from '../../lib/promoFilters';
+import { matchesCategorySlugOrMainName } from '../../lib/csvDirectory';
 import type { Category } from '../../types';
 import abuhomsCommunityHero from '../../assets/images/abuhoms_community_hero_1795274712106.jpg';
 
 export function getCategoryRoute(cat: Category): string {
+  if (cat.slug === 'delivery') return '/delivery';
+  if (cat.slug === 'emergency') return '/emergency';
   switch (cat.templateType) {
     case 'medical':
       return '/medical';
@@ -97,7 +100,7 @@ export const HomePage: React.FC = () => {
     return filterByArabicQueryOrFallback(
       places,
       (p) =>
-        `${p.name} ${p.specialty || ''} ${p.area} ${p.address} ${p.description || ''} ${(
+        `${p.name} ${p.specialty || ''} ${p.subCategory || ''} ${p.mainCategoryName || ''} ${p.area} ${p.address} ${p.description || ''} ${(
           p.tags || []
         ).join(' ')}`,
       q
@@ -116,6 +119,14 @@ export const HomePage: React.FC = () => {
   const topOffers = useMemo(() => offers.filter((o) => o.active).slice(0, 3), [offers]);
   const heroesCount = useMemo(
     () => places.filter((p) => p.categorySlug === 'heroes').length,
+    [places]
+  );
+  const deliveryCount = useMemo(
+    () => places.filter((p) => matchesCategorySlugOrMainName(p, 'delivery')).length,
+    [places]
+  );
+  const emergencyCount = useMemo(
+    () => places.filter((p) => matchesCategorySlugOrMainName(p, 'emergency')).length,
     [places]
   );
 
@@ -540,10 +551,10 @@ export const HomePage: React.FC = () => {
                   />
                   <div className="min-w-0">
                     <h3 className="text-xs sm:text-sm font-bold text-[#0c291b] group-hover:text-[#0f5132] truncate transition-colors">
-                      الدليفري الموحد
+                      الدليفري
                     </h3>
-                    <p className="text-[10px] sm:text-[11px] text-[#40594b] truncate">
-                      مشاوير وتوصيل سريع
+                    <p className="text-[10px] sm:text-[11px] text-[#40594b] truncate tabular-nums">
+                      {deliveryCount > 0 ? `${deliveryCount} خدمة توصيل ومشاوير` : 'مشاوير وتوصيل سريع'}
                     </p>
                   </div>
                 </div>
@@ -572,10 +583,10 @@ export const HomePage: React.FC = () => {
                   />
                   <div className="min-w-0">
                     <h3 className="text-xs sm:text-sm font-bold text-[#4a1212] group-hover:text-[#b91c1c] truncate transition-colors">
-                      طوارئ وسند
+                      الطوارئ
                     </h3>
                     <p className="text-[10px] sm:text-[11px] text-[#7a3a3a] truncate tabular-nums">
-                      إسعاف 123 · 24 ساعة
+                      {emergencyCount > 0 ? `${emergencyCount} خدمة طوارئ · 24 ساعة` : 'طوارئ وإسعاف · 24 ساعة'}
                     </p>
                   </div>
                 </div>
@@ -874,7 +885,7 @@ export const SearchPage: React.FC = () => {
   const categoryPool = useMemo(() => {
     const selectedZone = selectedArea !== 'all' ? findZoneForText(selectedArea) : null;
     const structural = places.filter((p) => {
-      if (selectedCategory !== 'all' && p.categorySlug !== selectedCategory) return false;
+      if (selectedCategory !== 'all' && !matchesCategorySlugOrMainName(p, selectedCategory)) return false;
       if (selectedArea !== 'all') {
         const placeZone = findZoneForText(p.area) || findZoneForText(p.address);
         const directMatch = normalizeArabic(p.area).includes(normalizeArabic(selectedArea));
@@ -893,7 +904,7 @@ export const SearchPage: React.FC = () => {
     return filterByArabicQueryOrFallback(
       structural,
       (p) =>
-        `${p.name} ${p.specialty || ''} ${p.area} ${p.address} ${p.description || ''} ${(
+        `${p.name} ${p.specialty || ''} ${p.subCategory || ''} ${p.mainCategoryName || ''} ${p.area} ${p.address} ${p.description || ''} ${(
           p.tags || []
         ).join(' ')}`,
       deferredQuery

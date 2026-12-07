@@ -26,6 +26,7 @@ export function normalizeArabic(input?: string | null): string {
     .replace(/ى/g, 'ي')
     .replace(/ؤ/g, 'و')
     .replace(/ئ/g, 'ي')
+    .replace(/يء/g, 'ي')
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();

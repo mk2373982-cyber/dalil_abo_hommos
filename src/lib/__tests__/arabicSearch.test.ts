@@ -43,6 +43,12 @@ describe('normalizeArabic', () => {
     expect(normalizeArabic('مصطفى علي ؤئ')).toBe('مصطفي علي وي');
   });
 
+  it('unifies الطوارئ and الطواريء / طوارئ and طواريء consistently', () => {
+    expect(normalizeArabic('الطوارئ')).toBe(normalizeArabic('الطواريء'));
+    expect(normalizeArabic('طوارئ')).toBe(normalizeArabic('طواريء'));
+    expect(normalizeArabic('أطباء طوارئ')).toBe(normalizeArabic('اطباء طواريء'));
+  });
+
   it('lowercases English and collapses whitespace', () => {
     expect(normalizeArabic('  Abu  Homs\t\n')).toBe('abu homs');
   });

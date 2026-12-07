@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPlacesFromParsedRows,
+  matchesCategorySlugOrMainName,
   mergeDynamicCategoriesFromPlaces,
   parseCsvTable,
   parseDirectoryCsv,
@@ -176,5 +177,77 @@ describe('Unified CSV Directory Parser & Dynamic Category Routing', () => {
     const res2 = resolveOrCreateCategoryFromMainName('صيانه واجهزه', SEED_CATEGORIES);
     expect(res2.isNew).toBe(false);
     expect(res2.category.slug).toBe('maintenance');
+  });
+
+  it('routes الدليفري/دليفري and الطوارئ/طوارئ/الطواريء rows from unified CSV into delivery and emergency with dynamic sub-category pills', () => {
+    const csv = [
+      'اسم المحل / المكان,القسم الرئيسي,النوع / التخصص,العنوان التفصيلي,رقم التليفون,رابط جوجل ماب,مواعيد العمل,التقييم,رابط صورة المحل',
+      'كابتن أحمد سريع,الدليفري,توصيل طلبات ومطاعم,بندر أبوحمص,01011223344,,24 ساعة,4.9,',
+      'كابتن إسلام,دليفري, توصيل طلبات ومطاعم ,شارع المحطة,01022334455,,يومياً 10ص - 2ص,4.7,',
+      'موتوسيكلات البرق,دليفري,موتوسيكلات دليفري,بركة غطاس,01133445566,,24 ساعة,4.8,',
+      'شحن الصقر,الدليفري,شحن وتوصيل طرود,الطريق الزراعي,01244556677,,9ص - 9م,4.6,',
+      'د. كريم طوارئ,الطوارئ,أطباء طوارئ,شارع بورسعيد,01055667788,,24 ساعة,4.9,',
+      'د. هاني كشف منزلي,طوارئ,اطباء طواريء,شارع الجمهورية,01066778899,,24 ساعة,4.8,',
+      'تمريض الأمل المنزلي,الطواريء,تمريض منزلي وطوارئ,جميع مناطق أبوحمص,01177889900,,24 ساعة,4.9,',
+      'إسعاف الرعاية,طواريء,إسعاف ونقل مرضى,بجوار المستشفى المركزي,01288990011,,24 ساعة,5,',
+    ].join('\n');
+
+    const parsed = parseDirectoryCsv(csv, SEED_CATEGORIES);
+    expect(parsed.validRows).toHaveLength(8);
+    expect(parsed.invalidRows).toHaveLength(0);
+
+    const places = buildPlacesFromParsedRows(parsed.validRows);
+    const deliveryPlaces = places.filter((p) => matchesCategorySlugOrMainName(p, 'delivery'));
+    const emergencyPlaces = places.filter((p) => matchesCategorySlugOrMainName(p, 'emergency'));
+
+    expect(deliveryPlaces).toHaveLength(4);
+    expect(emergencyPlaces).toHaveLength(4);
+
+    // Dynamic sub-category pills for Delivery: 3 unique pills (whitespace variant merged)
+    const deliveryFilters = deriveDefaultCategoryFilters(deliveryPlaces);
+    expect(deliveryFilters).toHaveLength(3);
+    expect(shouldShowCategoryFilterBar(deliveryFilters)).toBe(true);
+
+    // Dynamic sub-category pills for Emergency: 3 unique pills ('أطباء طوارئ' + 'اطباء طواريء' merged into 1)
+    const emergencyFilters = deriveDefaultCategoryFilters(emergencyPlaces);
+    expect(emergencyFilters).toHaveLength(3);
+    expect(shouldShowCategoryFilterBar(emergencyFilters)).toBe(true);
+
+    const emergencyDocsFilter = emergencyFilters.find((f) => f.label.includes('طباء'));
+    expect(emergencyDocsFilter).toBeDefined();
+    const matchedDocs = applyCategoryFilterSelection(
+      emergencyPlaces,
+      emergencyDocsFilter!.id,
+      emergencyFilters,
+      []
+    );
+    expect(matchedDocs).toHaveLength(2);
+
+    // Single sub-category section automatically hides filter bar
+    const singleSubEmergency = emergencyPlaces.slice(0, 2); // both أطباء طوارئ / اطباء طواريء
+    const singleFilters = deriveDefaultCategoryFilters(singleSubEmergency);
+    expect(singleFilters).toHaveLength(1);
+    expect(shouldShowCategoryFilterBar(singleFilters)).toBe(false);
+  });
+
+  it('matches legacy/unmapped places via Arabic-normalized mainCategoryName for delivery and emergency', () => {
+    expect(
+      matchesCategorySlugOrMainName(
+        { categorySlug: 'misc-services', categoryId: 'cat-misc', mainCategoryName: 'دليفري' },
+        'delivery'
+      )
+    ).toBe(true);
+    expect(
+      matchesCategorySlugOrMainName(
+        { categorySlug: 'misc-services', categoryId: 'cat-misc', mainCategoryName: 'الطواريء' },
+        'emergency'
+      )
+    ).toBe(true);
+    expect(
+      matchesCategorySlugOrMainName(
+        { categorySlug: 'misc-services', categoryId: 'cat-misc', mainCategoryName: 'طوارئ' },
+        'emergency'
+      )
+    ).toBe(true);
   });
 });

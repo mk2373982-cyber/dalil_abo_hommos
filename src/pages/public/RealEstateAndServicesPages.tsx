@@ -46,8 +46,10 @@ import {
 import { ABU_HOMS_AREAS } from '../../data/seedData';
 import { buildWhatsAppUrl, validateEgyptPhone } from '../../lib/formatters';
 import { matchesArabicQuery } from '../../lib/arabicSearch';
+import { findCategoryPresetBySlug, matchesCategorySlugOrMainName } from '../../lib/csvDirectory';
 import { evaluateOpenStatus } from '../../lib/workingHours';
 import { readCitizenProfile } from '../../lib/citizenProfile';
+import type { Category } from '../../types';
 
 export const RealEstateListPage: React.FC = () => {
   const { categories, properties, agencies } = useApp();
@@ -818,8 +820,11 @@ export const AgencyProfileAndAddPropertyPage: React.FC = () => {
   );
 };
 
-export const GenericServiceCategoryPage: React.FC = () => {
-  const { categorySlug } = useParams();
+export const GenericServiceCategoryPage: React.FC<{ forcedCategorySlug?: string }> = ({
+  forcedCategorySlug,
+}) => {
+  const { categorySlug: paramSlug } = useParams();
+  const activeSlug = forcedCategorySlug || paramSlug || '';
   const { categories, activePromoFilters, places, logAnalyticsEvent } = useApp();
   const [search, setSearch] = useState('');
   const [selectedFilterId, setSelectedFilterId] = useState<string | null>(null);
@@ -827,19 +832,30 @@ export const GenericServiceCategoryPage: React.FC = () => {
   useEffect(() => {
     setSelectedFilterId(null);
     setSearch('');
-  }, [categorySlug]);
+  }, [activeSlug]);
 
-  const category = useMemo(
-    () => categories.find((c) => c.slug === categorySlug),
-    [categories, categorySlug]
-  );
+  const category = useMemo<Category | undefined>(() => {
+    const existing = categories.find((c) => c.slug === activeSlug);
+    if (existing) return existing;
+    const preset = findCategoryPresetBySlug(activeSlug);
+    if (!preset) return undefined;
+    return {
+      id: preset.id,
+      name: preset.name,
+      slug: preset.slug,
+      iconKey: preset.iconKey,
+      bgColor: preset.bgColor,
+      iconColor: preset.iconColor,
+      templateType: preset.templateType,
+      order: 99,
+      active: true,
+      description: preset.description,
+    };
+  }, [categories, activeSlug]);
 
   const baseCategoryPlaces = useMemo(
-    () =>
-      places.filter(
-        (p) => p.categorySlug === categorySlug || (category && p.categoryId === category.id)
-      ),
-    [places, categorySlug, category]
+    () => places.filter((p) => matchesCategorySlugOrMainName(p, activeSlug, category)),
+    [places, activeSlug, category]
   );
 
   const { filters: effectiveFilters } = useMemo(
@@ -857,7 +873,7 @@ export const GenericServiceCategoryPage: React.FC = () => {
     if (search.trim()) {
       list = list.filter((p) =>
         matchesArabicQuery(
-          `${p.name} ${p.specialty || ''} ${p.subCategory || ''} ${p.area} ${p.address}`,
+          `${p.name} ${p.specialty || ''} ${p.subCategory || ''} ${p.mainCategoryName || ''} ${p.area} ${p.address} ${p.phone || ''} ${(p.tags || []).join(' ')}`,
           search
         )
       );
@@ -865,12 +881,22 @@ export const GenericServiceCategoryPage: React.FC = () => {
     return sortPlacesByPromoPriority(list, activePromoFilters);
   }, [baseCategoryPlaces, selectedFilterId, effectiveFilters, search, activePromoFilters]);
 
+  const pagePath = forcedCategorySlug ? `/${forcedCategorySlug}` : `/services/${activeSlug}`;
+  const pageTitle = category?.name || 'الخدمات والأنشطة';
+  const pageSubtitle = category?.description || 'دليل المنشآت والخدمات المعتمدة بأبوحمص';
+
   return (
     <StackLayout
-      title={category?.name || 'الخدمات والأنشطة'}
-      subtitle={category?.description || 'دليل المنشآت والخدمات المعتمدة بأبوحمص'}
+      title={pageTitle}
+      subtitle={pageSubtitle}
       backTo="/home"
     >
+      <ListingSeo
+        type="WebPage"
+        path={pagePath}
+        title={`${pageTitle} في أبوحمص — دليل أبوحمص`}
+        description={pageSubtitle}
+      />
       <div className="space-y-4">
         {category && (
           <FadeInUp delay={0.02}>
@@ -886,7 +912,7 @@ export const GenericServiceCategoryPage: React.FC = () => {
                 <div>
                   <h2 className="text-base font-bold text-[#181c1c]">{category.name}</h2>
                   <p className="text-xs text-[#404942]">
-                    {categoryPlaces.length} منشأة مسجلة في هذا القسم
+                    {categoryPlaces.length} خدمة مسجلة في هذا القسم
                   </p>
                 </div>
               </div>
@@ -928,13 +954,13 @@ export const GenericServiceCategoryPage: React.FC = () => {
             <Store size={32} className="mx-auto text-[#707971]" />
             <h3 className="text-sm font-bold text-[#181c1c]">
               {selectedFilterId
-                ? 'لا توجد منشآت مطابقة للفلتر المختار حالياً'
-                : `لا توجد منشآت مضافة في «${category?.name || categorySlug}» بعد`}
+                ? 'لا توجد نتائج مطابقة للفلتر المختار حالياً'
+                : `لا توجد خدمات مضافة في «${category?.name || activeSlug}» بعد`}
             </h3>
             <p className="text-xs text-[#404942]">
               {selectedFilterId
                 ? 'جرّب اختيار «الكل» أو فلتر آخر لعرض باقي الأنشطة في هذا القسم.'
-                : 'يمكنك أن تكون أول من يضيف نشاطه مجاناً في هذا القسم ليظهر لأهالي أبوحمص.'}
+                : 'يمكنك إضافة بيانات هذا القسم عبر ملف CSV الموحد أو اقتراح إضافة خدمة جديدة مجاناً.'}
             </p>
             <Link
               to={category ? `/places/suggest?category=${encodeURIComponent(category.slug)}` : '/places/suggest'}
@@ -959,7 +985,8 @@ export const GenericServiceCategoryPage: React.FC = () => {
                   )
                 : null;
               const hasPhone = Boolean(place.phone?.trim());
-              const hasWhatsapp = Boolean((place.whatsapp || place.phone)?.trim());
+              const phoneDigits = (place.whatsapp || place.phone || '').replace(/\D/g, '');
+              const hasWhatsapp = Boolean(place.whatsapp?.trim() || phoneDigits.length >= 10);
               const mapsHref =
                 place.googleMapsUrl ||
                 (typeof place.lat === 'number' && typeof place.lng === 'number'
@@ -1003,7 +1030,7 @@ export const GenericServiceCategoryPage: React.FC = () => {
                         </div>
                       </div>
                       {(place.subCategory || place.specialty) && (
-                        <p className="text-xs text-[#146c43] line-clamp-1">
+                        <p className="text-xs font-medium text-[#146c43] line-clamp-1">
                           {place.subCategory || place.specialty}
                         </p>
                       )}
@@ -1011,15 +1038,27 @@ export const GenericServiceCategoryPage: React.FC = () => {
                         <MapPin size={12} className="shrink-0" />
                         <span className="truncate">{place.address}</span>
                       </p>
-                      {place.hours?.trim() && (
-                        <p className="text-[11px] text-[#707971] flex items-center gap-1 truncate">
-                          <Clock size={12} className="shrink-0" />
-                          <span className="truncate">{place.hours}</span>
-                        </p>
-                      )}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#707971]">
+                        {place.hours?.trim() && (
+                          <span className="inline-flex items-center gap-1 truncate">
+                            <Clock size={12} className="shrink-0" />
+                            <span className="truncate">{place.hours}</span>
+                          </span>
+                        )}
+                        {hasPhone && (
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#003820] tabular-nums" dir="ltr">
+                            <Phone size={11} className="shrink-0" />
+                            <span>{place.phone}</span>
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </Link>
-                  <div className={`grid gap-2 pt-2 border-t border-[#e4ece7] ${hasPhone ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  <div
+                    className={`grid gap-2 pt-2 border-t border-[#e4ece7] ${
+                      hasPhone && hasWhatsapp ? 'grid-cols-3' : 'grid-cols-2'
+                    }`}
+                  >
                     {hasPhone ? (
                       <>
                         <a

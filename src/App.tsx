@@ -49,14 +49,8 @@ const HeroesListPage = lazy(() =>
 const HeroProfilePage = lazy(() =>
   import('./pages/public/HeroesDeliveryEmergencyPages').then((m) => ({ default: m.HeroProfilePage }))
 );
-const DeliveryRequestPage = lazy(() =>
-  import('./pages/public/HeroesDeliveryEmergencyPages').then((m) => ({ default: m.DeliveryRequestPage }))
-);
 const DeliveryTrackingPage = lazy(() =>
   import('./pages/public/HeroesDeliveryEmergencyPages').then((m) => ({ default: m.DeliveryTrackingPage }))
-);
-const EmergencyPage = lazy(() =>
-  import('./pages/public/HeroesDeliveryEmergencyPages').then((m) => ({ default: m.EmergencyPage }))
 );
 
 const RealEstateListPage = lazy(() =>
@@ -244,9 +238,9 @@ export default function App() {
             {/* Heroes / Craftsmen, Delivery & Emergency */}
             <Route path="/heroes" element={<HeroesListPage />} />
             <Route path="/heroes/:heroId" element={<HeroProfilePage />} />
-            <Route path="/delivery" element={<DeliveryRequestPage />} />
+            <Route path="/delivery" element={<GenericServiceCategoryPage forcedCategorySlug="delivery" />} />
             <Route path="/delivery/tracking/:rideId" element={<DeliveryTrackingPage />} />
-            <Route path="/emergency" element={<EmergencyPage />} />
+            <Route path="/emergency" element={<GenericServiceCategoryPage forcedCategorySlug="emergency" />} />
 
             {/* Real Estate & Agencies */}
             <Route path="/real-estate" element={<RealEstateListPage />} />
