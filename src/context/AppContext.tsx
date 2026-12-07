@@ -30,6 +30,7 @@ import { buildPlaceMenuPriceMap, computeAuthoritativeOrder } from '../lib/orderP
 import { getCairoDateString } from '../lib/workingHours';
 import { isOfflineCatalogFresh, readOfflineCatalog, writeOfflineCatalog } from '../lib/offlineCache';
 import { appendActivityHistory, saveCitizenProfile } from '../lib/citizenProfile';
+import { mergeDynamicCategoriesFromPlaces } from '../lib/csvDirectory';
 import {
   SEED_AGENCIES,
   SEED_CAMPAIGNS,
@@ -103,9 +104,9 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
 // priority/recency) so the client never fetches an unbounded full collection, which
 // both reduces bandwidth/read cost and keeps the TTL offline cache lightweight.
 const PUBLIC_CATALOG_LIMITS = {
-  categories: 100,
+  categories: 150,
   promoFilters: 100,
-  places: 300,
+  places: 1500,
   properties: 300,
   agencies: 200,
   offers: 300,
@@ -291,6 +292,11 @@ interface AppContextValue {
   togglePlacePromoFilter: (placeId: string, filterId: string, expiresAt?: string) => Promise<void>;
   setPlaceFilterExpiry: (placeId: string, filterId: string, expiresAt: string) => Promise<void>;
   savePlace: (place: Place) => Promise<void>;
+  batchImportDirectory: (
+    newCategories: Category[],
+    importedPlaces: Place[],
+    onProgress?: (written: number, total: number) => void
+  ) => Promise<{ categoriesCreated: number; placesImported: number }>;
   deletePlace: (placeId: string) => Promise<void>;
   saveProperty: (property: Property) => Promise<void>;
   deleteProperty: (propertyId: string) => Promise<void>;
@@ -1263,10 +1269,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isCloudSeeded = Boolean(cloudCategories && cloudCategories.length > 0);
   const isDemoPreviewMode = !isCloudSeeded || Boolean(cloudSettings?.demoMode);
 
-  const categories = useMemo(
-    () => (cloudCategories !== null && (cloudCategories.length > 0 || isCloudSeeded) ? cloudCategories : SEED_CATEGORIES),
-    [cloudCategories, isCloudSeeded]
+  const places = useMemo(
+    () => (cloudPlaces !== null && (cloudPlaces.length > 0 || isCloudSeeded) ? cloudPlaces : SEED_PLACES),
+    [cloudPlaces, isCloudSeeded]
   );
+  const categories = useMemo(() => {
+    const base =
+      cloudCategories !== null && (cloudCategories.length > 0 || isCloudSeeded)
+        ? cloudCategories
+        : SEED_CATEGORIES;
+    const seedRealEstate = SEED_CATEGORIES.find((c) => c.slug === 'real-estate');
+    return mergeDynamicCategoriesFromPlaces(base, places, seedRealEstate);
+  }, [cloudCategories, isCloudSeeded, places]);
   const activeCategories = useMemo(
     () => categories.filter((c) => c.active).sort((a, b) => a.order - b.order),
     [categories]
@@ -1278,10 +1292,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const activePromoFilters = useMemo(
     () => promoFilters.filter((f) => f.active).sort((a, b) => a.order - b.order),
     [promoFilters]
-  );
-  const places = useMemo(
-    () => (cloudPlaces !== null && (cloudPlaces.length > 0 || isCloudSeeded) ? cloudPlaces : SEED_PLACES),
-    [cloudPlaces, isCloudSeeded]
   );
   const properties = useMemo(
     () => (cloudProperties !== null && (cloudProperties.length > 0 || isCloudSeeded) ? cloudProperties : SEED_PROPERTIES),
@@ -2399,6 +2409,132 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [refreshCatalog, showToast]
   );
 
+  // Chunked batch import for unified CSV uploads (categories + places + medical queues)
+  const batchImportDirectory = useCallback(
+    async (
+      newCategories: Category[],
+      importedPlaces: Place[],
+      onProgress?: (written: number, total: number) => void
+    ): Promise<{ categoriesCreated: number; placesImported: number }> => {
+      if (!isAdminWriter) {
+        showToast('استيراد الدليل متاح للمشرفين المصرح لهم بالتعديل فقط', 'error');
+        return { categoriesCreated: 0, placesImported: 0 };
+      }
+
+      const now = new Date().toISOString();
+      const todayCairo = getCairoDateString();
+
+      // Build list of operations so we can commit in Firestore-safe chunks (<= 350 ops per batch)
+      type BatchOp = {
+        collectionName: 'categories' | 'places' | 'clinic_queues';
+        docId: string;
+        data: Record<string, unknown>;
+      };
+
+      const ops: BatchOp[] = [];
+      const seenCatIds = new Set<string>();
+
+      for (const cat of newCategories) {
+        if (seenCatIds.has(cat.id)) continue;
+        seenCatIds.add(cat.id);
+        ops.push({
+          collectionName: 'categories',
+          docId: cat.id,
+          data: stripUndefined({
+            ...cat,
+            active: cat.active !== false,
+            updatedAt: now,
+          } as unknown as Record<string, unknown>),
+        });
+      }
+
+      // Check existing clinic queues once so re-importing the same CSV never resets active live queues
+      const existingQueueIds = new Set<string>();
+      const hasMedicalPlaces = importedPlaces.some((p) => p.categorySlug === 'medical');
+      if (hasMedicalPlaces) {
+        try {
+          const existingQueuesSnap = await getDocs(collection(db, 'clinic_queues'));
+          existingQueuesSnap.forEach((d) => existingQueueIds.add(d.id));
+        } catch {
+          // If read fails, continue without overwriting existing queues unnecessarily
+        }
+      }
+
+      for (const place of importedPlaces) {
+        const computedMenuPriceMap =
+          place.menuItems && place.menuItems.length > 0
+            ? buildPlaceMenuPriceMap(place.menuItems)
+            : undefined;
+        const payload: Place = {
+          ...place,
+          menuPriceMap: computedMenuPriceMap,
+          updatedAt: now,
+          createdAt: place.createdAt || now,
+        };
+        ops.push({
+          collectionName: 'places',
+          docId: place.id,
+          data: stripUndefined(payload as unknown as Record<string, unknown>),
+        });
+
+        if (place.categorySlug === 'medical' && !existingQueueIds.has(place.id)) {
+          existingQueueIds.add(place.id);
+          const initialQueue: ClinicQueue = {
+            doctorId: place.id,
+            doctorName: place.name,
+            specialty: place.specialty || '',
+            clinicAddress: place.address || '',
+            sessionDate: todayCairo,
+            currentNumber: 0,
+            lastTicketNumber: 0,
+            status: 'open',
+            avgMinutesPerPatient: 15,
+            updatedAt: now,
+          };
+          ops.push({
+            collectionName: 'clinic_queues',
+            docId: place.id,
+            data: stripUndefined(initialQueue as unknown as Record<string, unknown>),
+          });
+        }
+      }
+
+      const CHUNK_SIZE = 350;
+      const totalOps = ops.length;
+      let committedOps = 0;
+
+      try {
+        for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+          const slice = ops.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          for (const op of slice) {
+            batch.set(doc(db, op.collectionName, op.docId), op.data, { merge: true });
+          }
+          await batch.commit();
+          committedOps += slice.length;
+          onProgress?.(committedOps, totalOps);
+        }
+
+        refreshCatalog();
+        const catMsg =
+          seenCatIds.size > 0 ? ` وإنشاء ${seenCatIds.size} قسم جديد تلقائياً` : '';
+        showToast(
+          `تم استيراد ونشر ${importedPlaces.length} مكان بنجاح${catMsg}`,
+          'success'
+        );
+        return {
+          categoriesCreated: seenCatIds.size,
+          placesImported: importedPlaces.length,
+        };
+      } catch (error) {
+        showToast('تعذر إتمام الاستيراد الجماعي؛ تحقق من صلاحيات الحساب واتصال الإنترنت', 'error');
+        handleFirestoreError(error, OperationType.WRITE, 'batchImportDirectory');
+        throw error;
+      }
+    },
+    [isAdminWriter, refreshCatalog, showToast]
+  );
+
   const deletePlace = useCallback(
     async (placeId: string) => {
       try {
@@ -2867,6 +3003,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     togglePlacePromoFilter,
     setPlaceFilterExpiry,
     savePlace,
+    batchImportDirectory,
     deletePlace,
     saveProperty,
     deleteProperty,

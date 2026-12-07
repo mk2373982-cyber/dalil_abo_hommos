@@ -946,13 +946,28 @@ export const GenericServiceCategoryPage: React.FC = () => {
         ) : (
           <AnimatedListContainer className="space-y-3">
             {categoryPlaces.map((place, idx) => {
-              const openStatus = evaluateOpenStatus(
-                place.hours,
-                place.openNow,
-                undefined,
-                place.workingSchedule,
-                place.is24Hours
+              const hasHoursInfo = Boolean(
+                place.hours?.trim() || place.workingSchedule || place.is24Hours
               );
+              const openStatus = hasHoursInfo
+                ? evaluateOpenStatus(
+                    place.hours,
+                    place.openNow,
+                    undefined,
+                    place.workingSchedule,
+                    place.is24Hours
+                  )
+                : null;
+              const hasPhone = Boolean(place.phone?.trim());
+              const hasWhatsapp = Boolean((place.whatsapp || place.phone)?.trim());
+              const mapsHref =
+                place.googleMapsUrl ||
+                (typeof place.lat === 'number' && typeof place.lng === 'number'
+                  ? `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}`
+                  : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                      `أبوحمص البحيرة ${place.address}`
+                    )}`);
+
               return (
               <AnimatedListItem key={place.id} index={idx}>
                 <div className="bg-white border border-[#e4ece7] rounded-3xl p-4 shadow-civic-1 space-y-3">
@@ -965,45 +980,81 @@ export const GenericServiceCategoryPage: React.FC = () => {
                           <h3 className="text-sm sm:text-base font-bold text-[#181c1c] truncate">{place.name}</h3>
                           {place.verified && <BadgeCheck size={15} className="text-[#cca730] shrink-0" />}
                         </div>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-lg shrink-0 ${
-                            openStatus.state === 'open'
-                              ? 'bg-[#e6f4ec] text-[#0f5132]'
-                              : openStatus.state === 'unknown'
-                                ? 'bg-[#fef3c7] text-[#735c00]'
-                                : 'bg-[#f1f4f2] text-[#707971]'
-                          }`}
-                        >
-                          {openStatus.label}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {typeof place.rating === 'number' && place.rating > 0 && (
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-[#fef3c7] text-[#92400e] inline-flex items-center gap-1 tabular-nums">
+                              <Star size={11} className="fill-[#cca730] text-[#cca730]" />
+                              {place.rating}
+                            </span>
+                          )}
+                          {openStatus && (
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
+                                openStatus.state === 'open'
+                                  ? 'bg-[#e6f4ec] text-[#0f5132]'
+                                  : openStatus.state === 'unknown'
+                                    ? 'bg-[#fef3c7] text-[#735c00]'
+                                    : 'bg-[#f1f4f2] text-[#707971]'
+                              }`}
+                            >
+                              {openStatus.label}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-xs text-[#146c43] line-clamp-1">{place.specialty}</p>
+                      {(place.subCategory || place.specialty) && (
+                        <p className="text-xs text-[#146c43] line-clamp-1">
+                          {place.subCategory || place.specialty}
+                        </p>
+                      )}
                       <p className="text-xs text-[#404942] flex items-center gap-1 truncate">
-                        <MapPin size={12} />
-                        {place.address}
+                        <MapPin size={12} className="shrink-0" />
+                        <span className="truncate">{place.address}</span>
                       </p>
+                      {place.hours?.trim() && (
+                        <p className="text-[11px] text-[#707971] flex items-center gap-1 truncate">
+                          <Clock size={12} className="shrink-0" />
+                          <span className="truncate">{place.hours}</span>
+                        </p>
+                      )}
                     </div>
                   </Link>
-                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#e4ece7]">
-                    <a
-                      href={`tel:${place.phone}`}
-                      onClick={() =>
-                        void logAnalyticsEvent({ eventType: 'call_click', targetId: place.id, targetName: place.name })
-                      }
-                      className="min-h-[42px] bg-[#003820] text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5"
-                    >
-                      <Phone size={14} />
-                      اتصال
-                    </a>
-                    <a
-                      href={buildWhatsAppUrl(place.whatsapp || place.phone)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[42px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-xl flex items-center justify-center gap-1.5"
-                    >
-                      <MessageCircle size={14} />
-                      واتساب
-                    </a>
+                  <div className={`grid gap-2 pt-2 border-t border-[#e4ece7] ${hasPhone ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                    {hasPhone ? (
+                      <>
+                        <a
+                          href={`tel:${place.phone}`}
+                          onClick={() =>
+                            void logAnalyticsEvent({ eventType: 'call_click', targetId: place.id, targetName: place.name })
+                          }
+                          className="min-h-[42px] bg-[#003820] text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5"
+                        >
+                          <Phone size={14} />
+                          اتصال
+                        </a>
+                        {hasWhatsapp && (
+                          <a
+                            href={buildWhatsAppUrl(place.whatsapp || place.phone)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[42px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-xl flex items-center justify-center gap-1.5"
+                          >
+                            <MessageCircle size={14} />
+                            واتساب
+                          </a>
+                        )}
+                      </>
+                    ) : (
+                      <a
+                        href={mapsHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[42px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-xl flex items-center justify-center gap-1.5"
+                      >
+                        <Navigation size={14} />
+                        الاتجاهات
+                      </a>
+                    )}
                     <Link
                       to={`/places/${place.id}`}
                       className="min-h-[42px] bg-[#f1f4f2] text-[#181c1c] text-xs font-bold rounded-xl flex items-center justify-center"
@@ -1042,13 +1093,25 @@ export const PlaceDetailPage: React.FC = () => {
   }
 
   const isFav = favorites.includes(place.id);
-  const openStatus = evaluateOpenStatus(
-    place.hours,
-    place.openNow,
-    undefined,
-    place.workingSchedule,
-    place.is24Hours
-  );
+  const hasHoursInfo = Boolean(place.hours?.trim() || place.workingSchedule || place.is24Hours);
+  const openStatus = hasHoursInfo
+    ? evaluateOpenStatus(
+        place.hours,
+        place.openNow,
+        undefined,
+        place.workingSchedule,
+        place.is24Hours
+      )
+    : null;
+  const hasPhone = Boolean(place.phone?.trim());
+  const hasWhatsapp = Boolean((place.whatsapp || place.phone)?.trim());
+  const mapsHref =
+    place.googleMapsUrl ||
+    (typeof place.lat === 'number' && typeof place.lng === 'number'
+      ? `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+          `أبوحمص البحيرة ${place.address}`
+        )}`);
 
   return (
     <StackLayout
@@ -1089,24 +1152,38 @@ export const PlaceDetailPage: React.FC = () => {
           <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-4">
             <div className="flex items-start gap-4">
               <CivicImage src={place.imageUrl} alt={place.name} className="w-22 h-22 rounded-2xl shrink-0" />
-              <div className="space-y-1 min-w-0">
+              <div className="space-y-1.5 min-w-0">
                 <div className="flex items-center gap-1.5">
                   <h2 className="text-lg font-bold text-[#181c1c]">{place.name}</h2>
                   {place.verified && <BadgeCheck size={17} className="text-[#cca730] shrink-0" />}
                 </div>
-                <p className="text-xs font-semibold text-[#146c43]">{place.specialty}</p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-xs text-[#404942] flex items-center gap-1">
-                    <Clock size={13} />
-                    {place.hours || 'مفتوح يومياً'}
+                {(place.subCategory || place.specialty) && (
+                  <p className="text-xs font-semibold text-[#146c43]">
+                    {place.subCategory || place.specialty}
                   </p>
-                  <span
-                    className={`text-[11px] font-bold px-2 py-0.5 rounded-lg ${
-                      openStatus.isOpen ? 'bg-[#e6f4ec] text-[#0f5132]' : 'bg-[#f1f4f2] text-[#707971]'
-                    }`}
-                  >
-                    {openStatus.label}
-                  </span>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {typeof place.rating === 'number' && place.rating > 0 && (
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#735c00] bg-[#fef3c7] px-2 py-0.5 rounded-lg tabular-nums">
+                      <Star size={12} className="fill-[#cca730] text-[#cca730]" />
+                      {place.rating}
+                    </span>
+                  )}
+                  {place.hours?.trim() && (
+                    <p className="text-xs text-[#404942] flex items-center gap-1">
+                      <Clock size={13} />
+                      {place.hours}
+                    </p>
+                  )}
+                  {openStatus && (
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-lg ${
+                        openStatus.isOpen ? 'bg-[#e6f4ec] text-[#0f5132]' : 'bg-[#f1f4f2] text-[#707971]'
+                      }`}
+                    >
+                      {openStatus.label}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -1121,9 +1198,7 @@ export const PlaceDetailPage: React.FC = () => {
                 {place.address}
               </p>
               <a
-                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                  `أبوحمص البحيرة ${place.address}`
-                )}`}
+                href={mapsHref}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="min-h-[38px] px-3 rounded-xl bg-white border border-[#e4ece7] text-xs font-bold text-[#003820] inline-flex items-center gap-1 shrink-0"
@@ -1133,27 +1208,33 @@ export const PlaceDetailPage: React.FC = () => {
               </a>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <a
-                href={`tel:${place.phone}`}
-                onClick={() =>
-                  void logAnalyticsEvent({ eventType: 'call_click', targetId: place.id, targetName: place.name })
-                }
-                className="min-h-[48px] bg-[#003820] text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-2"
-              >
-                <Phone size={16} />
-                اتصال هاتفي
-              </a>
-              <a
-                href={buildWhatsAppUrl(place.whatsapp || place.phone)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[48px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-2xl flex items-center justify-center gap-2"
-              >
-                <MessageCircle size={16} />
-                واتساب مباشر
-              </a>
-            </div>
+            {(hasPhone || hasWhatsapp) && (
+              <div className={`grid gap-2.5 ${hasPhone && hasWhatsapp ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {hasPhone && (
+                  <a
+                    href={`tel:${place.phone}`}
+                    onClick={() =>
+                      void logAnalyticsEvent({ eventType: 'call_click', targetId: place.id, targetName: place.name })
+                    }
+                    className="min-h-[48px] bg-[#003820] text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-2"
+                  >
+                    <Phone size={16} />
+                    اتصال هاتفي
+                  </a>
+                )}
+                {hasWhatsapp && (
+                  <a
+                    href={buildWhatsAppUrl(place.whatsapp || place.phone)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[48px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-2xl flex items-center justify-center gap-2"
+                  >
+                    <MessageCircle size={16} />
+                    واتساب مباشر
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         </FadeInUp>
 

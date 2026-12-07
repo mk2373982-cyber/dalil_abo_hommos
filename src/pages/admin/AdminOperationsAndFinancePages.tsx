@@ -30,9 +30,15 @@ import {
 import { useApp } from '../../context/AppContext';
 import { AdminShell } from '../../components/SharedUI';
 import { AnimatedFilterChip, FadeInUp } from '../../components/MotionEffects';
-import { buildWhatsAppUrl, parseCsvLine, validateEgyptPhone } from '../../lib/formatters';
+import { buildWhatsAppUrl } from '../../lib/formatters';
 import { buildMerchantWhatsAppReport, computePlacePerformance } from '../../lib/merchantReport';
-import type { AdminRole, AdminUser, Campaign, FinanceSettlement, Offer, PartnerScope, Place } from '../../types';
+import {
+  buildPlacesFromParsedRows,
+  parseDirectoryCsv,
+  UNIFIED_CSV_SAMPLE,
+} from '../../lib/csvDirectory';
+import { DynamicCategoryIcon } from '../../lib/icons';
+import type { AdminRole, AdminUser, Campaign, FinanceSettlement, Offer, PartnerScope } from '../../types';
 
 // ============================================================
 // 1. WHATSAPP MANUAL QUEUE (SCREEN_8)
@@ -1131,305 +1137,301 @@ export const AdminFinancePage: React.FC = () => {
 // 4. CSV BATCH IMPORT (SCREEN_42)
 // ============================================================
 export const AdminImportPage: React.FC = () => {
-  const { categories, activePromoFilters, isAuditor, savePlace, showToast } = useApp();
-  const [targetCatId, setTargetCatId] = useState(categories[0]?.id || 'cat-general');
+  const { categories, isAuditor, batchImportDirectory, showToast } = useApp();
+  const [fallbackCatId, setFallbackCatId] = useState(categories[0]?.id || 'cat-misc-services');
   const [csvText, setCsvText] = useState('');
   const [importing, setImporting] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [showAllPreview, setShowAllPreview] = useState(false);
 
-  const parseTruthyCell = (val?: string): boolean => {
-    const clean = (val || '').trim().toLowerCase();
-    return ['1', 'true', 'yes', 'y', 'نعم', 'متاح', 'vip', 'مميز', 'صحيح', '✓'].includes(clean);
-  };
+  const fallbackCategory = useMemo(
+    () => categories.find((c) => c.id === fallbackCatId) || categories[0],
+    [categories, fallbackCatId]
+  );
 
-  const { parsedRows, skippedRowsCount } = useMemo(() => {
-    const lines = csvText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length <= 1) return { parsedRows: [], skippedRowsCount: 0 };
+  const parsed = useMemo(
+    () => parseDirectoryCsv(csvText, categories, fallbackCategory),
+    [csvText, categories, fallbackCategory]
+  );
 
-    const headers = parseCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
-    const findCol = (aliases: string[], fallbackIndex: number): number => {
-      const idx = headers.findIndex((h) => aliases.some((a) => h.includes(a)));
-      return idx >= 0 ? idx : fallbackIndex;
-    };
-
-    const nameIdx = findCol(['الاسم', 'name'], 0);
-    const specIdx = findCol(['التخصص', 'specialty'], 1);
-    const areaIdx = findCol(['المنطقة', 'area'], 2);
-    const addrIdx = findCol(['العنوان', 'address'], 3);
-    const phoneIdx = findCol(['الهاتف', 'الموبايل', 'phone'], 4);
-    const subCatIdx = findCol(['التصنيف الفرعي', 'تصنيف', 'subcategory'], 5);
-    const tagsIdx = findCol(['الوسوم', 'وسوم', 'tags'], 6);
-    const deliveryIdx = findCol(['توصيل', 'دليفري', 'hasdelivery', 'delivery'], 7);
-    const is24Idx = findCol(['24', '٢٤', 'is24hours'], 8);
-    const vipIdx = findCol(['vip'], 9);
-    const featuredIdx = findCol(['مميز', 'الاكثر تميز', 'الأكثر تميز', 'featured'], 10);
-
-    const all = lines.slice(1).map((line) => {
-      const cols = parseCsvLine(line);
-      const rawPhone = cols[phoneIdx] || '';
-      const phoneCheck = validateEgyptPhone(rawPhone, { allowLandline: true });
-      const rawTags = (cols[tagsIdx] || '')
-        .split(/[|;،]/)
-        .map((t) => t.trim())
-        .filter(Boolean);
-      const isVip = parseTruthyCell(cols[vipIdx]);
-      const isFeatured = parseTruthyCell(cols[featuredIdx]);
-      const hasDelivery = parseTruthyCell(cols[deliveryIdx]);
-      const is24Hours = parseTruthyCell(cols[is24Idx]);
-
-      return {
-        name: (cols[nameIdx] || '').trim(),
-        specialty: (cols[specIdx] || '').trim(),
-        area: (cols[areaIdx] || 'أبوحمص').trim(),
-        address: (cols[addrIdx] || 'مركز أبوحمص').trim(),
-        phone: phoneCheck.valid ? phoneCheck.displayLocal : '',
-        phoneValid: phoneCheck.valid,
-        subCategory: (cols[subCatIdx] || '').trim(),
-        tags: rawTags,
-        hasDelivery,
-        is24Hours,
-        isVip,
-        isFeatured,
-      };
-    });
-    const valid = all.filter(
-      (r) => r.name.length >= 2 && r.address.length >= 2 && r.phoneValid
-    );
-    return { parsedRows: valid, skippedRowsCount: all.length - valid.length };
-  }, [csvText]);
+  const previewLimit = showAllPreview ? parsed.validRows.length : 50;
+  const visiblePreviewRows = parsed.validRows.slice(0, previewLimit);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') setCsvText(reader.result);
+      if (typeof reader.result === 'string') {
+        setCsvText(reader.result);
+        setShowAllPreview(false);
+      }
     };
     reader.readAsText(file, 'utf-8');
   };
 
   const handleImportAll = async () => {
     if (isAuditor) return;
-    if (parsedRows.length === 0) {
+    if (parsed.validRows.length === 0) {
       showToast('لا توجد صفوف صالحة للاستيراد', 'error');
       return;
     }
     setImporting(true);
-    let successCount = 0;
-    let failedCount = 0;
+    setProgress({ done: 0, total: parsed.validRows.length + parsed.newCategories.length });
     try {
-      const cat = categories.find((c) => c.id === targetCatId) || categories[0];
-      const vipPromoId =
-        activePromoFilters.find((pf) => `${pf.id} ${pf.slug} ${pf.name}`.toLowerCase().includes('vip'))?.id ||
-        'promo-vip';
-      const featuredPromoId =
-        activePromoFilters.find((pf) => {
-          const s = `${pf.id} ${pf.slug} ${pf.name}`.toLowerCase();
-          return s.includes('featured') || s.includes('مميز');
-        })?.id || 'promo-featured';
-
-      for (const row of parsedRows) {
-        const filterTags: string[] = [];
-        const tags = [...row.tags];
-        if (row.isVip) {
-          filterTags.push(vipPromoId);
-          if (!tags.some((t) => t.toLowerCase() === 'vip')) tags.push('VIP');
-        }
-        if (row.isFeatured) {
-          filterTags.push(featuredPromoId);
-        }
-
-        const place: Place = {
-          id: `imp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-          name: row.name,
-          categoryId: cat?.id || 'cat-general',
-          categorySlug: cat?.slug || 'general',
-          specialty: row.specialty || undefined,
-          subCategory: row.subCategory || undefined,
-          area: row.area,
-          address: row.address,
-          phone: row.phone,
-          whatsapp: row.phone,
-          hours: row.is24Hours ? 'مفتوح 24 ساعة يومياً' : undefined,
-          is24Hours: row.is24Hours ? true : undefined,
-          hasDelivery: row.hasDelivery ? true : undefined,
-          featured: row.isFeatured ? true : undefined,
-          tags: tags.length > 0 ? tags.slice(0, 20) : undefined,
-          filterTags: filterTags.length > 0 ? filterTags : undefined,
-          verified: false,
-          openNow: true,
-          qrCode: `ABH-${Math.floor(1000 + Math.random() * 9000)}`,
-        };
-        try {
-          await savePlace(place);
-          successCount += 1;
-        } catch {
-          failedCount += 1;
-        }
-      }
-      if (failedCount === 0) {
-        showToast(`تم استيراد ونشر ${successCount} مكان في الدليل بنجاح`, 'success');
-      } else {
-        showToast(
-          `تم استيراد ${successCount} مكان، وتعذر حفظ ${failedCount} صفوف`,
-          successCount > 0 ? 'info' : 'error'
-        );
-      }
+      const placesToImport = buildPlacesFromParsedRows(parsed.validRows);
+      await batchImportDirectory(parsed.newCategories, placesToImport, (done, total) => {
+        setProgress({ done, total });
+      });
     } finally {
       setImporting(false);
+      setProgress(null);
     }
   };
 
   return (
     <AdminShell
-      title="استيراد جماعي للأماكن (CSV Import)"
-      subtitle="ارفع ملف CSV أو الصق البيانات لرفع عشرات الأماكن دفعة واحدة مع التوافق التلقائي مع فلاتر الأقسام"
+      title="استيراد الدليل الموحد (CSV Import)"
+      subtitle="ارفع ملف دليل أبوحمص الموحد لتوجيه كل مكان تلقائياً إلى قسمه الرئيسي وإنشاء الأقسام الجديدة وفلاتر التخصص الفرعية دون أي تعديل يدوي"
     >
-      <div className="space-y-5 max-w-4xl">
+      <div className="space-y-5 max-w-5xl">
         <FadeInUp delay={0.02}>
           <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[#181c1c]">القسم المستهدف للاستيراد</label>
-              <select
-                value={targetCatId}
-                onChange={(e) => setTargetCatId(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#f1f4f2] text-sm font-semibold outline-none"
-              >
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[#181c1c]">
+                  رفع ملف CSV الموحد من جهازك (UTF-8)
+                </label>
+                <label className="w-full min-h-[46px] px-4 rounded-2xl bg-[#e6f4ec] hover:bg-[#d5ecd9] text-[#003820] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors">
+                  <Upload size={16} /> اختر ملف الدليل (.csv)
+                  <input type="file" accept=".csv,text/csv" onChange={handleFileUpload} className="hidden" />
+                </label>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[#181c1c]">
+                  القسم الافتراضي (للصفوف بدون عمود القسم الرئيسي فقط)
+                </label>
+                <select
+                  value={fallbackCatId}
+                  onChange={(e) => setFallbackCatId(e.target.value)}
+                  className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#f1f4f2] text-sm font-semibold outline-none"
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-[#181c1c]">رفع ملف CSV من جهازك</label>
-              <label className="w-full min-h-[44px] px-4 rounded-2xl bg-[#e6f4ec] text-[#003820] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer">
-                <Upload size={16} /> اختر ملف (.csv)
-                <input type="file" accept=".csv,text/csv" onChange={handleFileUpload} className="hidden" />
-              </label>
-            </div>
-          </div>
 
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-bold text-[#181c1c]">
-                محتوى CSV (الأعمدة الأساسية + الاختيارية للفلاتر)
-              </label>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-bold text-[#181c1c]">
+                  محتوى CSV الموحد (يدعم التوجيه التلقائي للأقسام والتخصصات)
+                </label>
+                <div className="flex items-center gap-3">
+                  {csvText && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCsvText('');
+                        setShowAllPreview(false);
+                      }}
+                      className="text-[11px] font-bold text-[#ba1a1a] hover:underline"
+                    >
+                      مسح المحتوى
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCsvText(UNIFIED_CSV_SAMPLE);
+                      setShowAllPreview(false);
+                    }}
+                    className="text-[11px] font-bold text-[#0f5132] hover:underline"
+                  >
+                    إدراج نموذج CSV الموحد للتجربة
+                  </button>
+                </div>
+              </div>
+              <p className="text-[11px] text-[#707971] leading-relaxed">
+                الأعمدة المدعومة تلقائياً: <strong>اسم المحل / المكان</strong>، <strong>القسم الرئيسي</strong>،{' '}
+                <strong>النوع / التخصص</strong>، <strong>العنوان التفصيلي</strong>، <strong>رقم التليفون</strong>،{' '}
+                <strong>رابط جوجل ماب</strong>، <strong>مواعيد العمل</strong>، <strong>التقييم</strong>،{' '}
+                <strong>رابط صورة المحل</strong>. يتم التعامل مع القيم الفارغة بأمان وإنشاء أي قسم رئيسي جديد تلقائياً.
+              </p>
+              <textarea
+                rows={6}
+                value={csvText}
+                onChange={(e) => setCsvText(e.target.value)}
+                placeholder={
+                  'اسم المحل / المكان,القسم الرئيسي,النوع / التخصص,العنوان التفصيلي,رقم التليفون,رابط جوجل ماب,مواعيد العمل,التقييم,رابط صورة المحل\n...'
+                }
+                className="w-full p-3.5 rounded-2xl bg-[#f1f4f2] font-mono text-xs outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="text-xs space-y-0.5">
+                <p className="font-bold text-[#0f5132]">
+                  الصفوف الجاهزة للنشر: <span className="tabular-nums">{parsed.validRows.length}</span> مكان
+                  {parsed.categoryBreakdown.length > 0 && (
+                    <span className="text-[#404942] font-semibold mr-2">
+                      · موزعة على {parsed.categoryBreakdown.length} قسم
+                    </span>
+                  )}
+                  {parsed.newCategories.length > 0 && (
+                    <span className="text-[#b45309] font-bold mr-2">
+                      · {parsed.newCategories.length} قسم جديد سيُضاف تلقائياً للواجهة
+                    </span>
+                  )}
+                </p>
+                {parsed.invalidRows.length > 0 && (
+                  <p className="text-[11px] text-[#ba1a1a] font-semibold">
+                    تم استبعاد {parsed.invalidRows.length} صف بدون اسم محل صالح
+                  </p>
+                )}
+              </div>
+
               <button
                 type="button"
-                onClick={() =>
-                  setCsvText(
-                    'الاسم,التخصص,المنطقة,العنوان,الهاتف,التصنيف الفرعي,الوسوم,توصيل,24 ساعة,VIP,مميز\nمثال نشاط,مشويات بلدي,شارع المحطة,أمام محطة قطار أبوحمص,01012345678,مشويات,عائلات|حجز مسبق,نعم,لا,نعم,نعم'
-                  )
-                }
-                className="text-[11px] font-bold text-[#0f5132] hover:underline"
+                disabled={importing || isAuditor || parsed.validRows.length === 0}
+                onClick={handleImportAll}
+                className="min-h-[48px] px-6 rounded-2xl bg-[#003820] hover:bg-[#0f5132] disabled:opacity-50 text-white text-sm font-bold flex items-center gap-2 transition-colors"
               >
-                إدراج قالب CSV شامل للفلاتر
+                <FileSpreadsheet size={17} />
+                {isAuditor
+                  ? 'للقراءة فقط (مراجع)'
+                  : importing
+                    ? progress
+                      ? `جارٍ النشر (${progress.done} / ${progress.total})...`
+                      : 'جارٍ النشر في Firestore...'
+                    : `استيراد ونشر (${parsed.validRows.length}) مكان`}
               </button>
             </div>
-            <p className="text-[11px] text-[#707971]">
-              الأعمدة الأساسية: الاسم، التخصص، المنطقة، العنوان، الهاتف. والأعمدة الاختيارية: التصنيف الفرعي، الوسوم (مفصولة بـ |)، توصيل، 24 ساعة، VIP، مميز — تندرج البطاقات تلقائياً تحت فلاتر القسم المطابقة.
-            </p>
-            <textarea
-              rows={5}
-              value={csvText}
-              onChange={(e) => setCsvText(e.target.value)}
-              placeholder={'الاسم,التخصص,المنطقة,العنوان,الهاتف,التصنيف الفرعي,الوسوم,توصيل,24 ساعة,VIP,مميز\n...'}
-              className="w-full p-3.5 rounded-2xl bg-[#f1f4f2] font-mono text-xs outline-none"
-            />
           </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#0f5132]">
-              الصفوف الجاهزة للنشر: {parsedRows.length} صف
-              {skippedRowsCount > 0 && (
-                <span className="text-[#ba1a1a] mr-2">
-                  (تم تخطي {skippedRowsCount} صفوف ناقصة البيانات أو بأرقام هواتف غير صالحة)
-                </span>
-              )}
-            </span>
-            <button
-              type="button"
-              disabled={importing || isAuditor || parsedRows.length === 0}
-              onClick={handleImportAll}
-              className="min-h-[46px] px-6 rounded-2xl bg-[#003820] disabled:opacity-50 text-white text-sm font-bold flex items-center gap-2"
-            >
-              <FileSpreadsheet size={17} />
-              {isAuditor
-                ? 'للقراءة فقط (مراجع)'
-                : importing
-                  ? 'جارٍ النشر في Firestore...'
-                  : `استيراد ونشر (${parsedRows.length}) مكان`}
-            </button>
-          </div>
-        </div>
         </FadeInUp>
 
-        {/* Preview Table */}
-        {parsedRows.length > 0 && (
-          <FadeInUp delay={0.08}>
-            <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 overflow-x-auto">
-            <p className="text-xs font-bold text-[#003820] mb-3">معاينة الصفوف والخصائص قبل الاعتماد</p>
-            <table className="w-full text-right text-xs">
-              <thead>
-                <tr className="border-b border-[#e4ece7] text-[#707971]">
-                  <th className="py-2 px-3">الاسم</th>
-                  <th className="py-2 px-3">التخصص / التصنيف</th>
-                  <th className="py-2 px-3">المنطقة</th>
-                  <th className="py-2 px-3">الهاتف</th>
-                  <th className="py-2 px-3">علامات الفلترة</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#e4ece7]">
-                {parsedRows.map((r, idx) => (
-                  <tr key={idx}>
-                    <td className="py-2.5 px-3 font-bold">{r.name}</td>
-                    <td className="py-2.5 px-3">
-                      {r.specialty}
-                      {r.subCategory ? ` · ${r.subCategory}` : ''}
-                    </td>
-                    <td className="py-2.5 px-3">{r.area}</td>
-                    <td className="py-2.5 px-3 font-mono">{r.phone}</td>
-                    <td className="py-2.5 px-3">
-                      <div className="flex flex-wrap gap-1">
-                        {r.isVip && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#003820] text-[#ffe088] text-[10px] font-bold">
-                            VIP
-                          </span>
-                        )}
-                        {r.isFeatured && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] text-[10px] font-bold">
-                            الأكثر تميزاً
-                          </span>
-                        )}
-                        {r.hasDelivery && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#e6f4ec] text-[#0f5132] text-[10px] font-bold">
-                            توصيل متاح
-                          </span>
-                        )}
-                        {r.is24Hours && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#e0f2fe] text-[#0369a1] text-[10px] font-bold">
-                            24 ساعة
-                          </span>
-                        )}
-                        {r.tags.map((t) => (
-                          <span
-                            key={t}
-                            className="px-2 py-0.5 rounded-full bg-[#f1f4f2] text-[#404942] text-[10px] font-semibold"
-                          >
-                            {t}
-                          </span>
-                        ))}
+        {/* Automatic Category Routing Summary */}
+        {parsed.categoryBreakdown.length > 0 && (
+          <FadeInUp delay={0.05}>
+            <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#003820]">
+                  التوزيع التلقائي على الأقسام وفلاتر التخصص ({parsed.categoryBreakdown.length} قسم)
+                </h3>
+                <span className="text-[11px] text-[#707971]">
+                  الأقسام ذات التخصص الواحد أو بدون تخصص تُخفي شريط الفلتر تلقائياً
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {parsed.categoryBreakdown.map(({ category, isNew, count, subCategories }) => (
+                  <div
+                    key={category.slug}
+                    className={`rounded-2xl border p-3.5 flex items-start gap-3 ${
+                      isNew
+                        ? 'bg-[#fffbeb] border-[#f5d061]'
+                        : 'bg-[#f7faf8] border-[#e4ece7]'
+                    }`}
+                  >
+                    <DynamicCategoryIcon
+                      iconKey={category.iconKey}
+                      bgColor={category.bgColor}
+                      iconColor={category.iconColor}
+                      size="sm"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-[#181c1c] truncate">{category.name}</p>
+                        <span className="px-2 py-0.5 rounded-full bg-white border border-[#e4ece7] text-[10px] font-bold text-[#003820] tabular-nums shrink-0">
+                          {count}
+                        </span>
                       </div>
-                    </td>
-                  </tr>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                        {isNew && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] font-bold">
+                            قسم جديد تلقائي
+                          </span>
+                        )}
+                        <span className="text-[#404942]">
+                          {subCategories.length > 1
+                            ? `${subCategories.length} فلاتر تخصص فرعية`
+                            : 'بدون شريط فلاتر فرعية'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+            </div>
+          </FadeInUp>
+        )}
+
+        {/* Preview Table */}
+        {parsed.validRows.length > 0 && (
+          <FadeInUp delay={0.08}>
+            <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-3 overflow-x-auto">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#003820]">
+                  معاينة الصفوف قبل الاعتماد (عرض {visiblePreviewRows.length} من {parsed.validRows.length})
+                </p>
+                {parsed.validRows.length > 50 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllPreview((v) => !v)}
+                    className="text-xs font-bold text-[#0f5132] hover:underline"
+                  >
+                    {showAllPreview ? 'عرض أول 50 صف فقط' : `عرض جميع الصفوف (${parsed.validRows.length})`}
+                  </button>
+                )}
+              </div>
+              <table className="w-full text-right text-xs">
+                <thead>
+                  <tr className="border-b border-[#e4ece7] text-[#707971]">
+                    <th className="py-2 px-3">اسم المحل / المكان</th>
+                    <th className="py-2 px-3">القسم الرئيسي</th>
+                    <th className="py-2 px-3">النوع / التخصص</th>
+                    <th className="py-2 px-3">العنوان</th>
+                    <th className="py-2 px-3">التليفون</th>
+                    <th className="py-2 px-3">التقييم والمواعيد</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#e4ece7]">
+                  {visiblePreviewRows.map((r, idx) => (
+                    <tr key={`${r.rowIndex}-${idx}`}>
+                      <td className="py-2.5 px-3 font-bold text-[#181c1c]">{r.name}</td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            r.isNewCategory
+                              ? 'bg-[#fef3c7] text-[#92400e]'
+                              : 'bg-[#e6f4ec] text-[#003820]'
+                          }`}
+                        >
+                          {r.category.name}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-[#146c43] font-semibold">
+                        {r.subCategory || <span className="text-[#707971] font-normal">—</span>}
+                      </td>
+                      <td className="py-2.5 px-3 text-[#404942] max-w-[220px] truncate">{r.address}</td>
+                      <td className="py-2.5 px-3 font-mono text-[#181c1c]" dir="ltr">
+                        {r.phone || <span className="text-[#707971]">—</span>}
+                      </td>
+                      <td className="py-2.5 px-3 text-[11px] text-[#404942] space-y-0.5">
+                        {typeof r.rating === 'number' && r.rating > 0 && (
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-[#fef3c7] text-[#92400e] font-bold tabular-nums ml-1">
+                            ★ {r.rating}
+                          </span>
+                        )}
+                        {r.hours && <span className="block truncate max-w-[160px]">{r.hours}</span>}
+                        {!r.rating && !r.hours && <span className="text-[#707971]">—</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </FadeInUp>
         )}

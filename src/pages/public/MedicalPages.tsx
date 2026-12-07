@@ -256,28 +256,30 @@ export const MedicalListPage: React.FC = () => {
                 <div className="grid grid-cols-12 gap-2">
                   <Link
                     to={`/medical/booking/${doctor.id}`}
-                    className="col-span-6 min-h-[46px] bg-[#003820] hover:bg-[#0f5132] text-white text-xs sm:text-sm font-bold rounded-2xl flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+                    className={`${doctor.phone?.trim() ? 'col-span-6' : 'col-span-8'} min-h-[46px] bg-[#003820] hover:bg-[#0f5132] text-white text-xs sm:text-sm font-bold rounded-2xl flex items-center justify-center gap-1.5 active:scale-95 transition-transform`}
                   >
                     <Ticket size={16} />
                     {queue && queue.status !== 'open' ? 'تفاصيل الحجز' : 'احجز دورك الآن'}
                   </Link>
-                  <a
-                    href={`tel:${doctor.phone}`}
-                    onClick={() =>
-                      void logAnalyticsEvent({
-                        eventType: 'call_click',
-                        targetId: doctor.id,
-                        targetName: doctor.name,
-                      })
-                    }
-                    className="col-span-3 min-h-[46px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-2xl flex items-center justify-center gap-1 active:scale-95"
-                  >
-                    <Phone size={15} />
-                    اتصال
-                  </a>
+                  {doctor.phone?.trim() && (
+                    <a
+                      href={`tel:${doctor.phone}`}
+                      onClick={() =>
+                        void logAnalyticsEvent({
+                          eventType: 'call_click',
+                          targetId: doctor.id,
+                          targetName: doctor.name,
+                        })
+                      }
+                      className="col-span-3 min-h-[46px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-2xl flex items-center justify-center gap-1 active:scale-95"
+                    >
+                      <Phone size={15} />
+                      اتصال
+                    </a>
+                  )}
                   <Link
                     to={`/medical/doctors/${doctor.id}`}
-                    className="col-span-3 min-h-[46px] bg-[#f1f4f2] text-[#181c1c] text-xs font-bold rounded-2xl flex items-center justify-center active:scale-95"
+                    className={`${doctor.phone?.trim() ? 'col-span-3' : 'col-span-4'} min-h-[46px] bg-[#f1f4f2] text-[#181c1c] text-xs font-bold rounded-2xl flex items-center justify-center active:scale-95`}
                   >
                     الملف
                   </Link>
@@ -422,41 +424,47 @@ export const DoctorProfilePage: React.FC = () => {
               <p className="text-sm text-[#404942] leading-relaxed">{doctor.description}</p>
             )}
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <a
-                href={`tel:${doctor.phone}`}
-                onClick={() =>
-                  void logAnalyticsEvent({
-                    eventType: 'call_click',
-                    targetId: doctor.id,
-                    targetName: doctor.name,
-                  })
-                }
-                className="min-h-[46px] bg-[#f1f4f2] text-[#003820] text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
-              >
-                <Phone size={16} />
-                اتصال مباشر
-              </a>
-              <a
-                href={buildWhatsAppUrl(
-                  doctor.whatsapp || doctor.phone,
-                  `السلام عليكم، أستفسر عن مواعيد ${doctor.name} عبر دليل أبوحمص`
+            {(doctor.phone?.trim() || doctor.whatsapp?.trim()) && (
+              <div className={`grid gap-2.5 ${doctor.phone?.trim() ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {doctor.phone?.trim() && (
+                  <a
+                    href={`tel:${doctor.phone}`}
+                    onClick={() =>
+                      void logAnalyticsEvent({
+                        eventType: 'call_click',
+                        targetId: doctor.id,
+                        targetName: doctor.name,
+                      })
+                    }
+                    className="min-h-[46px] bg-[#f1f4f2] text-[#003820] text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
+                  >
+                    <Phone size={16} />
+                    اتصال مباشر
+                  </a>
                 )}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() =>
-                  void logAnalyticsEvent({
-                    eventType: 'whatsapp_click',
-                    targetId: doctor.id,
-                    targetName: doctor.name,
-                  })
-                }
-                className="min-h-[46px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
-              >
-                <MessageCircle size={16} />
-                واتساب العيادة
-              </a>
-            </div>
+                {(doctor.whatsapp || doctor.phone)?.trim() && (
+                  <a
+                    href={buildWhatsAppUrl(
+                      doctor.whatsapp || doctor.phone,
+                      `السلام عليكم، أستفسر عن مواعيد ${doctor.name} عبر دليل أبوحمص`
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() =>
+                      void logAnalyticsEvent({
+                        eventType: 'whatsapp_click',
+                        targetId: doctor.id,
+                        targetName: doctor.name,
+                      })
+                    }
+                    className="min-h-[46px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
+                  >
+                    <MessageCircle size={16} />
+                    واتساب العيادة
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         </FadeInUp>
 
@@ -495,35 +503,36 @@ export const DoctorProfilePage: React.FC = () => {
         {/* Schedule & Address */}
         <FadeInUp index={2}>
           <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-4">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-[#181c1c] flex items-center gap-2">
-                  <Calendar size={17} className="text-[#0f5132]" />
-                  مواعيد العمل بالعيادة
-                </h3>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                    openStatus.state === 'open'
-                      ? 'bg-[#e6f4ec] text-[#0f5132]'
-                      : openStatus.state === 'unknown'
-                        ? 'bg-[#fef3c7] text-[#735c00]'
-                        : 'bg-[#f1f4f2] text-[#707971]'
-                  }`}
-                >
-                  {openStatus.label}
-                </span>
-              </div>
-              <p className="text-sm text-[#404942]">
-                {doctor.workingSchedule
-                  ? formatWeeklyScheduleSummary(doctor.workingSchedule)
-                  : doctor.hours || 'مواعيد غير محددة — يرجى التواصل مع العيادة للتأكد'}
-              </p>
-              {openStatus.state === 'unknown' && (
-                <p className="text-xs text-[#707971]">تعذر التحقق التلقائي من المواعيد؛ يُفضّل التواصل مع العيادة قبل التوجه.</p>
-              )}
-            </div>
+            {(doctor.hours?.trim() || doctor.workingSchedule || doctor.is24Hours) && (
+              <>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-[#181c1c] flex items-center gap-2">
+                      <Calendar size={17} className="text-[#0f5132]" />
+                      مواعيد العمل بالعيادة
+                    </h3>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                        openStatus.state === 'open'
+                          ? 'bg-[#e6f4ec] text-[#0f5132]'
+                          : openStatus.state === 'unknown'
+                            ? 'bg-[#fef3c7] text-[#735c00]'
+                            : 'bg-[#f1f4f2] text-[#707971]'
+                      }`}
+                    >
+                      {openStatus.label}
+                    </span>
+                  </div>
+                  <p className="text-sm text-[#404942]">
+                    {doctor.workingSchedule
+                      ? formatWeeklyScheduleSummary(doctor.workingSchedule)
+                      : doctor.hours}
+                  </p>
+                </div>
 
-            <hr className="border-[#e4ece7]" />
+                <hr className="border-[#e4ece7]" />
+              </>
+            )}
 
             <div className="space-y-2">
               <h3 className="text-sm font-bold text-[#181c1c] flex items-center gap-2">
@@ -532,9 +541,14 @@ export const DoctorProfilePage: React.FC = () => {
               </h3>
               <p className="text-sm text-[#404942]">{doctor.address}</p>
               <a
-                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                  `أبوحمص البحيرة ${doctor.address}`
-                )}`}
+                href={
+                  doctor.googleMapsUrl ||
+                  (typeof doctor.lat === 'number' && typeof doctor.lng === 'number'
+                    ? `https://www.google.com/maps/search/?api=1&query=${doctor.lat},${doctor.lng}`
+                    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                        `أبوحمص البحيرة ${doctor.address}`
+                      )}`)
+                }
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-[#f1f4f2] text-[#003820] text-xs font-bold active:scale-95 transition-transform"

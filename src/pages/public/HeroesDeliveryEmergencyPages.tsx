@@ -298,27 +298,33 @@ export const HeroProfilePage: React.FC = () => {
               مبادرة مكافحي أبوحمص · تواصل مباشر بدون عمولة 100%
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <a
-                href={`tel:${hero.phone}`}
-                onClick={() =>
-                  void logAnalyticsEvent({ eventType: 'call_click', targetId: hero.id, targetName: hero.name })
-                }
-                className="min-h-[48px] bg-[#003820] text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95"
-              >
-                <Phone size={16} />
-                اتصال مباشر
-              </a>
-              <a
-                href={buildWhatsAppUrl(hero.whatsapp || hero.phone)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[48px] bg-[#146c43] text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95"
-              >
-                <MessageCircle size={16} />
-                محادثة واتساب
-              </a>
-            </div>
+            {(hero.phone?.trim() || hero.whatsapp?.trim()) && (
+              <div className={`grid gap-2.5 ${hero.phone?.trim() ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {hero.phone?.trim() && (
+                  <a
+                    href={`tel:${hero.phone}`}
+                    onClick={() =>
+                      void logAnalyticsEvent({ eventType: 'call_click', targetId: hero.id, targetName: hero.name })
+                    }
+                    className="min-h-[48px] bg-[#003820] text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95"
+                  >
+                    <Phone size={16} />
+                    اتصال مباشر
+                  </a>
+                )}
+                {(hero.whatsapp || hero.phone)?.trim() && (
+                  <a
+                    href={buildWhatsAppUrl(hero.whatsapp || hero.phone)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[48px] bg-[#146c43] text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95"
+                  >
+                    <MessageCircle size={16} />
+                    محادثة واتساب
+                  </a>
+                )}
+              </div>
+            )}
 
             <button
               type="button"
@@ -377,15 +383,17 @@ export const HeroProfilePage: React.FC = () => {
         </FadeInUp>
 
         {/* About & Services */}
-        <FadeInUp delay={0.07}>
-          <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-3">
-            <h3 className="text-sm font-bold text-[#181c1c] flex items-center gap-2">
-              <Hammer size={16} className="text-[#0f5132]" />
-              نبذة عن الصنعة والأمانة
-            </h3>
-            <p className="text-sm text-[#404942] leading-relaxed">{hero.description}</p>
-          </div>
-        </FadeInUp>
+        {hero.description && (
+          <FadeInUp delay={0.07}>
+            <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-3">
+              <h3 className="text-sm font-bold text-[#181c1c] flex items-center gap-2">
+                <Hammer size={16} className="text-[#0f5132]" />
+                نبذة عن الصنعة والأمانة
+              </h3>
+              <p className="text-sm text-[#404942] leading-relaxed">{hero.description}</p>
+            </div>
+          </FadeInUp>
+        )}
 
         {hero.services && hero.services.length > 0 && (
           <FadeInUp delay={0.11}>

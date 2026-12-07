@@ -203,6 +203,9 @@ export function matchesCategoryFilter(place: Place, filter: CategoryFilter): boo
 
     case 'subCategory': {
       if (!normValue) return true;
+      const primaryRaw = (place.subCategory || place.specialty || '').trim();
+      const primaryNorm = normalizeArabic(primaryRaw.split(/[—|]/)[0]?.trim() || primaryRaw);
+      if (primaryNorm && primaryNorm === normValue) return true;
       const haystack = `${place.subCategory || ''} ${place.specialty || ''} ${(place.tags || []).join(' ')}`;
       return matchesArabicQuery(haystack, rawValue);
     }
@@ -220,6 +223,9 @@ export function matchesCategoryFilter(place: Place, filter: CategoryFilter): boo
     case 'specialty':
     default: {
       if (!normValue) return true;
+      const primaryRaw = (place.specialty || place.subCategory || '').trim();
+      const primaryNorm = normalizeArabic(primaryRaw.split(/[—|]/)[0]?.trim() || primaryRaw);
+      if (primaryNorm && primaryNorm === normValue) return true;
       const haystack = `${place.specialty || ''} ${place.subCategory || ''} ${(place.tags || []).join(' ')}`;
       return matchesArabicQuery(haystack, rawValue);
     }
@@ -227,86 +233,94 @@ export function matchesCategoryFilter(place: Place, filter: CategoryFilter): boo
 }
 
 /**
- * Auto-extracts clean default filters from places in a category when no manual filters exist yet.
+ * Auto-extracts ALL unique non-empty sub-categories (`النوع / التخصص`) from places
+ * in a category, deduplicating via Arabic text normalization (trim whitespace,
+ * unify `أ/إ/آ` -> `ا` and `ة` -> `ه`) so minor spelling differences never create duplicates.
  */
 export function deriveDefaultCategoryFilters(placesInCategory: Place[]): CategoryFilter[] {
-  const derived: CategoryFilter[] = [];
-  const seenNormalized = new Set<string>();
+  const buckets = new Map<
+    string,
+    {
+      displayLabel: string;
+      matchValue: string;
+      matchField: 'subCategory' | 'specialty';
+      count: number;
+      firstSeenOrder: number;
+      variants: Map<string, number>;
+    }
+  >();
 
-  const tryAddTextFilter = (rawText: string | undefined, matchField: 'subCategory' | 'specialty') => {
-    if (!rawText) return;
-    const primarySegment = rawText.split(/[—|]/)[0]?.trim() || rawText.trim();
-    if (primarySegment.length < 2) return;
-    const norm = normalizeArabic(primarySegment);
-    if (!norm || seenNormalized.has(norm)) return;
-    seenNormalized.add(norm);
-
-    const shortLabel =
-      primarySegment.length > 26 ? `${primarySegment.slice(0, 24).trim()}…` : primarySegment;
-
-    derived.push({
-      id: `auto-${matchField}-${derived.length + 1}`,
-      label: shortLabel,
-      matchField,
-      matchValue: primarySegment,
-      order: derived.length + 1,
-      enabled: true,
-    });
-  };
+  let seenIndex = 0;
 
   for (const place of placesInCategory) {
-    if (place.subCategory?.trim()) {
-      tryAddTextFilter(place.subCategory, 'subCategory');
-    } else if (place.specialty?.trim()) {
-      tryAddTextFilter(place.specialty, 'specialty');
+    const rawSub = place.subCategory?.trim();
+    const rawSpec = place.specialty?.trim();
+    const rawText = rawSub || rawSpec;
+    if (!rawText) continue;
+
+    const matchField: 'subCategory' | 'specialty' = rawSub ? 'subCategory' : 'specialty';
+    const cleaned = rawText.replace(/\s+/g, ' ').trim();
+    const primarySegment = cleaned.split(/[—|]/)[0]?.trim() || cleaned;
+    if (primarySegment.length < 2) continue;
+
+    const norm = normalizeArabic(primarySegment);
+    if (!norm) continue;
+
+    const existing = buckets.get(norm);
+    if (existing) {
+      existing.count += 1;
+      const prevVarCount = existing.variants.get(primarySegment) || 0;
+      existing.variants.set(primarySegment, prevVarCount + 1);
+      // Prefer the most frequent original spelling as the displayed pill label
+      let bestVariant = existing.matchValue;
+      let bestCount = existing.variants.get(bestVariant) || 0;
+      for (const [variant, vCount] of existing.variants.entries()) {
+        if (vCount > bestCount) {
+          bestVariant = variant;
+          bestCount = vCount;
+        }
+      }
+      existing.matchValue = bestVariant;
+      existing.displayLabel =
+        bestVariant.length > 32 ? `${bestVariant.slice(0, 30).trim()}…` : bestVariant;
+    } else {
+      seenIndex += 1;
+      const variants = new Map<string, number>();
+      variants.set(primarySegment, 1);
+      buckets.set(norm, {
+        displayLabel:
+          primarySegment.length > 32 ? `${primarySegment.slice(0, 30).trim()}…` : primarySegment,
+        matchValue: primarySegment,
+        matchField,
+        count: 1,
+        firstSeenOrder: seenIndex,
+        variants,
+      });
     }
-    if (derived.length >= 8) break;
   }
 
-  // Add helpful boolean filters if at least one place in this category supports them
-  const anyDelivery = placesInCategory.some((p) =>
-    matchesCategoryFilter(p, {
-      id: '_probe_del',
-      label: 'توصيل متاح',
-      matchField: 'hasDelivery',
-      matchValue: 'true',
-      order: 99,
-      enabled: true,
-    })
-  );
-  if (anyDelivery && derived.length < 10) {
-    derived.push({
-      id: 'auto-has-delivery',
-      label: 'توصيل متاح',
-      matchField: 'hasDelivery',
-      matchValue: 'true',
-      order: derived.length + 1,
-      enabled: true,
-    });
-  }
+  const sorted = Array.from(buckets.values()).sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    return a.firstSeenOrder - b.firstSeenOrder;
+  });
 
-  const any24h = placesInCategory.some((p) =>
-    matchesCategoryFilter(p, {
-      id: '_probe_24h',
-      label: '24 ساعة',
-      matchField: 'is24Hours',
-      matchValue: 'true',
-      order: 100,
-      enabled: true,
-    })
-  );
-  if (any24h && derived.length < 10) {
-    derived.push({
-      id: 'auto-is-24h',
-      label: '24 ساعة',
-      matchField: 'is24Hours',
-      matchValue: 'true',
-      order: derived.length + 1,
-      enabled: true,
-    });
-  }
+  return sorted.map((bucket, idx) => ({
+    id: `auto-${bucket.matchField}-${idx + 1}`,
+    label: bucket.displayLabel,
+    matchField: bucket.matchField,
+    matchValue: bucket.matchValue,
+    order: idx + 1,
+    enabled: true,
+  }));
+}
 
-  return derived;
+/**
+ * Returns true only when the category has 2 or more enabled sub-category filter pills.
+ * Categories with 0 or 1 sub-category (e.g., `صيدليات` or `مخابز وحلويات`) hide the filter bar completely.
+ */
+export function shouldShowCategoryFilterBar(effectiveFilters: CategoryFilter[]): boolean {
+  const enabledCount = effectiveFilters.filter((f) => f.enabled).length;
+  return enabledCount > 1;
 }
 
 /**
@@ -452,6 +466,13 @@ export const CategoryFilterChipsBar: React.FC<{
     [placesPool, promoFilters]
   );
 
+  // Hide the horizontal sub-category filter bar completely if the category has 0 or 1 sub-category
+  if (!shouldShowCategoryFilterBar(effectiveFilters)) {
+    return null;
+  }
+
+  const showPromoSeparator = vipCount > 0 || featuredCount > 0;
+
   return (
     <div className={`flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 ${className}`}>
       {/* All */}
@@ -474,60 +495,7 @@ export const CategoryFilterChipsBar: React.FC<{
         </span>
       </AnimatedFilterChip>
 
-      {/* Fixed Filter 1: VIP */}
-      <AnimatedFilterChip
-        active={selectedFilterId === FIXED_VIP_FILTER_ID}
-        onClick={() =>
-          onSelect(selectedFilterId === FIXED_VIP_FILTER_ID ? null : FIXED_VIP_FILTER_ID)
-        }
-        className={`min-h-[40px] px-3.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all cursor-pointer ${
-          selectedFilterId === FIXED_VIP_FILTER_ID
-            ? 'bg-[#003820] text-[#ffe088] shadow-civic-1 ring-2 ring-[#ffe088]/70'
-            : 'bg-[#003820]/95 text-[#ffe088] hover:bg-[#003820]'
-        }`}
-      >
-        <Crown size={13} strokeWidth={2.4} />
-        <span>VIP</span>
-        {vipCount > 0 && (
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] tabular-nums bg-white/15 text-[#ffe088]">
-            {vipCount}
-          </span>
-        )}
-      </AnimatedFilterChip>
-
-      {/* Fixed Filter 2: الأكثر تميزاً */}
-      <AnimatedFilterChip
-        active={selectedFilterId === FIXED_FEATURED_FILTER_ID}
-        onClick={() =>
-          onSelect(selectedFilterId === FIXED_FEATURED_FILTER_ID ? null : FIXED_FEATURED_FILTER_ID)
-        }
-        className={`min-h-[40px] px-3.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all cursor-pointer ${
-          selectedFilterId === FIXED_FEATURED_FILTER_ID
-            ? 'bg-[#92400e] text-[#fef3c7] shadow-civic-1 ring-2 ring-[#f5d061]'
-            : 'bg-[#fef3c7] border border-[#f5d061] text-[#92400e] hover:bg-[#fde68a]'
-        }`}
-      >
-        <Star size={13} strokeWidth={2.4} className="fill-current" />
-        <span>الأكثر تميزاً</span>
-        {featuredCount > 0 && (
-          <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] tabular-nums ${
-              selectedFilterId === FIXED_FEATURED_FILTER_ID
-                ? 'bg-white/20 text-white'
-                : 'bg-white/80 text-[#92400e]'
-            }`}
-          >
-            {featuredCount}
-          </span>
-        )}
-      </AnimatedFilterChip>
-
-      {/* Separator when custom filters exist */}
-      {visibleCustomFilters.length > 0 && (
-        <span className="h-5 w-px bg-[#d7e2db] shrink-0 mx-0.5" aria-hidden="true" />
-      )}
-
-      {/* Custom / Auto-derived Category Filters */}
+      {/* Dynamic Sub-Category Pills (`النوع / التخصص`) */}
       {visibleCustomFilters.map((filter) => {
         const isSelected = selectedFilterId === filter.id;
         const matchCount = placesPool.filter((p) => matchesCategoryFilter(p, filter)).length;
@@ -558,6 +526,59 @@ export const CategoryFilterChipsBar: React.FC<{
           </AnimatedFilterChip>
         );
       })}
+
+      {/* Optional VIP / Featured quick pills when places in this category have them */}
+      {showPromoSeparator && (
+        <span className="h-5 w-px bg-[#d7e2db] shrink-0 mx-0.5" aria-hidden="true" />
+      )}
+
+      {vipCount > 0 && (
+        <AnimatedFilterChip
+          active={selectedFilterId === FIXED_VIP_FILTER_ID}
+          onClick={() =>
+            onSelect(selectedFilterId === FIXED_VIP_FILTER_ID ? null : FIXED_VIP_FILTER_ID)
+          }
+          className={`min-h-[40px] px-3.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all cursor-pointer ${
+            selectedFilterId === FIXED_VIP_FILTER_ID
+              ? 'bg-[#003820] text-[#ffe088] shadow-civic-1 ring-2 ring-[#ffe088]/70'
+              : 'bg-[#003820]/95 text-[#ffe088] hover:bg-[#003820]'
+          }`}
+        >
+          <Crown size={13} strokeWidth={2.4} />
+          <span>VIP</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] tabular-nums bg-white/15 text-[#ffe088]">
+            {vipCount}
+          </span>
+        </AnimatedFilterChip>
+      )}
+
+      {featuredCount > 0 && (
+        <AnimatedFilterChip
+          active={selectedFilterId === FIXED_FEATURED_FILTER_ID}
+          onClick={() =>
+            onSelect(
+              selectedFilterId === FIXED_FEATURED_FILTER_ID ? null : FIXED_FEATURED_FILTER_ID
+            )
+          }
+          className={`min-h-[40px] px-3.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-all cursor-pointer ${
+            selectedFilterId === FIXED_FEATURED_FILTER_ID
+              ? 'bg-[#92400e] text-[#fef3c7] shadow-civic-1 ring-2 ring-[#f5d061]'
+              : 'bg-[#fef3c7] border border-[#f5d061] text-[#92400e] hover:bg-[#fde68a]'
+          }`}
+        >
+          <Star size={13} strokeWidth={2.4} className="fill-current" />
+          <span>الأكثر تميزاً</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-full text-[10px] tabular-nums ${
+              selectedFilterId === FIXED_FEATURED_FILTER_ID
+                ? 'bg-white/20 text-white'
+                : 'bg-white/80 text-[#92400e]'
+            }`}
+          >
+            {featuredCount}
+          </span>
+        </AnimatedFilterChip>
+      )}
     </div>
   );
 };

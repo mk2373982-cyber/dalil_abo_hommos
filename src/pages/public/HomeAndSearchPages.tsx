@@ -1187,13 +1187,18 @@ export const SearchPage: React.FC = () => {
                         : place.categorySlug === 'heroes'
                           ? `/heroes/${place.id}`
                           : `/places/${place.id}`;
-                  const openStatus = evaluateOpenStatus(
-                    place.hours,
-                    place.openNow,
-                    undefined,
-                    place.workingSchedule,
-                    place.is24Hours
+                  const hasHoursInfo = Boolean(
+                    place.hours?.trim() || place.workingSchedule || place.is24Hours
                   );
+                  const openStatus = hasHoursInfo
+                    ? evaluateOpenStatus(
+                        place.hours,
+                        place.openNow,
+                        undefined,
+                        place.workingSchedule,
+                        place.is24Hours
+                      )
+                    : null;
                   const distKm = getPlaceDistanceKm(place, userCoords);
 
                   return (
@@ -1211,23 +1216,27 @@ export const SearchPage: React.FC = () => {
                               <h3 className="text-sm font-bold text-[#181c1c] truncate">{place.name}</h3>
                               {place.verified && <BadgeCheck size={15} className="text-[#cca730] shrink-0" />}
                             </div>
-                            <p className="text-xs text-[#404942] truncate">{place.specialty || place.address}</p>
+                            <p className="text-xs text-[#404942] truncate">
+                              {place.subCategory || place.specialty || place.address}
+                            </p>
                             <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#707971]">
                               <span className="inline-flex items-center gap-1">
                                 <MapPin size={12} />
                                 {place.area}
                               </span>
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                  openStatus.state === 'open'
-                                    ? 'bg-[#e6f4ec] text-[#0f5132]'
-                                    : openStatus.state === 'unknown'
-                                      ? 'bg-[#fef3c7] text-[#735c00]'
-                                      : 'bg-[#f1f4f2] text-[#707971]'
-                                }`}
-                              >
-                                {openStatus.label}
-                              </span>
+                              {openStatus && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    openStatus.state === 'open'
+                                      ? 'bg-[#e6f4ec] text-[#0f5132]'
+                                      : openStatus.state === 'unknown'
+                                        ? 'bg-[#fef3c7] text-[#735c00]'
+                                        : 'bg-[#f1f4f2] text-[#707971]'
+                                  }`}
+                                >
+                                  {openStatus.label}
+                                </span>
+                              )}
                               {distKm !== null && (
                                 <span className="px-2 py-0.5 rounded-full bg-[#fef3c7] text-[#735c00] text-[10px] font-bold tabular-nums">
                                   يبعد {formatDistanceKm(distKm)}
@@ -1236,20 +1245,22 @@ export const SearchPage: React.FC = () => {
                             </div>
                           </div>
                         </Link>
-                        <a
-                          href={`tel:${place.phone}`}
-                          onClick={() =>
-                            void logAnalyticsEvent({
-                              eventType: 'call_click',
-                              targetId: place.id,
-                              targetName: place.name,
-                            })
-                          }
-                          className="w-11 h-11 rounded-2xl bg-[#e6f4ec] text-[#0f5132] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
-                          aria-label={`اتصال بـ ${place.name}`}
-                        >
-                          <Phone size={18} />
-                        </a>
+                        {place.phone?.trim() && (
+                          <a
+                            href={`tel:${place.phone}`}
+                            onClick={() =>
+                              void logAnalyticsEvent({
+                                eventType: 'call_click',
+                                targetId: place.id,
+                                targetName: place.name,
+                              })
+                            }
+                            className="w-11 h-11 rounded-2xl bg-[#e6f4ec] text-[#0f5132] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                            aria-label={`اتصال بـ ${place.name}`}
+                          >
+                            <Phone size={18} />
+                          </a>
+                        )}
                       </div>
                     </AnimatedListItem>
                   );

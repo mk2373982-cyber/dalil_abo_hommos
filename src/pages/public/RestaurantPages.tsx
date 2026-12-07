@@ -11,6 +11,7 @@ import {
   MapPin,
   MessageCircle,
   Minus,
+  Navigation,
   Phone,
   Plus,
   Search,
@@ -129,7 +130,23 @@ export const RestaurantsListPage: React.FC = () => {
           </AnimatedEmptyState>
         ) : (
         <AnimatedListContainer className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {restaurants.map((rest, idx) => (
+          {restaurants.map((rest, idx) => {
+            const hasHoursInfo = Boolean(
+              rest.hours?.trim() || rest.workingSchedule || rest.is24Hours
+            );
+            const hasMenu = Boolean(rest.menuItems && rest.menuItems.length > 0);
+            const hasPhone = Boolean(rest.phone?.trim());
+            const status = hasHoursInfo
+              ? evaluateOpenStatus(
+                  rest.hours,
+                  rest.openNow,
+                  undefined,
+                  rest.workingSchedule,
+                  rest.is24Hours
+                )
+              : null;
+
+            return (
             <AnimatedListItem key={rest.id} index={idx}>
               <div className="bg-white border border-[#e4ece7] hover:border-[#0f5132]/40 transition-colors rounded-3xl overflow-hidden shadow-civic-1 flex flex-col h-full">
                 <div className="relative h-44 overflow-hidden">
@@ -144,7 +161,9 @@ export const RestaurantsListPage: React.FC = () => {
                         <h3 className="text-base font-bold truncate">{rest.name}</h3>
                         {rest.verified && <BadgeCheck size={16} className="text-[#ffe088] shrink-0" />}
                       </div>
-                      <p className="text-xs text-white/80 truncate">{rest.specialty}</p>
+                      {(rest.subCategory || rest.specialty) && (
+                        <p className="text-xs text-white/80 truncate">{rest.subCategory || rest.specialty}</p>
+                      )}
                     </div>
                     {typeof rest.rating === 'number' && rest.rating > 0 && (
                       <span className="bg-white/90 text-[#003820] text-xs font-bold px-2.5 py-1 rounded-xl inline-flex items-center gap-1 shrink-0 tabular-nums">
@@ -161,20 +180,15 @@ export const RestaurantsListPage: React.FC = () => {
                       <MapPin size={14} className="text-[#0f5132] shrink-0" />
                       <span className="truncate">{rest.address}</span>
                     </p>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="flex items-center gap-1.5 min-w-0">
-                        <Clock size={14} className="text-[#0f5132] shrink-0" />
-                        <span className="truncate">{rest.hours || 'مواعيد غير محددة'}</span>
-                      </p>
-                      {(() => {
-                        const status = evaluateOpenStatus(
-                          rest.hours,
-                          rest.openNow,
-                          undefined,
-                          rest.workingSchedule,
-                          rest.is24Hours
-                        );
-                        return (
+                    {hasHoursInfo && (
+                      <div className="flex items-center justify-between gap-2">
+                        {rest.hours?.trim() && (
+                          <p className="flex items-center gap-1.5 min-w-0">
+                            <Clock size={14} className="text-[#0f5132] shrink-0" />
+                            <span className="truncate">{rest.hours}</span>
+                          </p>
+                        )}
+                        {status && (
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                               status.state === 'open'
@@ -186,19 +200,29 @@ export const RestaurantsListPage: React.FC = () => {
                           >
                             {status.label}
                           </span>
-                        );
-                      })()}
-                    </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <Link
-                      to={`/restaurants/${rest.id}/menu`}
-                      className="min-h-[44px] bg-[#003820] text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-1.5 active:scale-95"
-                    >
-                      <UtensilsCrossed size={15} />
-                      استعراض المنيو
-                    </Link>
+                  <div className={`grid gap-2.5 ${hasMenu || hasPhone ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                    {hasMenu ? (
+                      <Link
+                        to={`/restaurants/${rest.id}/menu`}
+                        className="min-h-[44px] bg-[#003820] text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-1.5 active:scale-95"
+                      >
+                        <UtensilsCrossed size={15} />
+                        استعراض المنيو
+                      </Link>
+                    ) : hasPhone ? (
+                      <a
+                        href={`tel:${rest.phone}`}
+                        className="min-h-[44px] bg-[#003820] text-white text-xs font-bold rounded-2xl flex items-center justify-center gap-1.5 active:scale-95"
+                      >
+                        <Phone size={15} />
+                        اتصال مباشر
+                      </a>
+                    ) : null}
                     <Link
                       to={`/restaurants/${rest.id}`}
                       className="min-h-[44px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-2xl flex items-center justify-center active:scale-95"
@@ -209,7 +233,8 @@ export const RestaurantsListPage: React.FC = () => {
                 </div>
               </div>
             </AnimatedListItem>
-          ))}
+            );
+          })}
         </AnimatedListContainer>
         )}
       </div>
@@ -269,61 +294,101 @@ export const RestaurantProfilePage: React.FC = () => {
             <div className="h-52 relative">
               <CivicImage src={restaurant.imageUrl} alt={restaurant.name} className="w-full h-full" />
               <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-              <span
-                className={`absolute top-4 left-4 px-3 py-1 rounded-full text-xs font-bold ${
-                  openStatus.state === 'open'
-                    ? 'bg-[#e6f4ec] text-[#003820]'
-                    : openStatus.state === 'unknown'
-                      ? 'bg-[#fef3c7] text-[#735c00]'
-                      : 'bg-black/65 text-white'
-                }`}
-              >
-                {openStatus.label}
-              </span>
-              <div className="absolute bottom-4 right-4 left-4 text-white">
-                <h2 className="text-xl font-bold">{restaurant.name}</h2>
-                <p className="text-xs text-white/85">{restaurant.specialty}</p>
+              {(restaurant.hours?.trim() || restaurant.workingSchedule || restaurant.is24Hours) && (
+                <span
+                  className={`absolute top-4 left-4 px-3 py-1 rounded-full text-xs font-bold ${
+                    openStatus.state === 'open'
+                      ? 'bg-[#e6f4ec] text-[#003820]'
+                      : openStatus.state === 'unknown'
+                        ? 'bg-[#fef3c7] text-[#735c00]'
+                        : 'bg-black/65 text-white'
+                  }`}
+                >
+                  {openStatus.label}
+                </span>
+              )}
+              <div className="absolute bottom-4 right-4 left-4 text-white flex items-end justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-xl font-bold">{restaurant.name}</h2>
+                  {(restaurant.subCategory || restaurant.specialty) && (
+                    <p className="text-xs text-white/85">{restaurant.subCategory || restaurant.specialty}</p>
+                  )}
+                </div>
+                {typeof restaurant.rating === 'number' && restaurant.rating > 0 && (
+                  <span className="bg-white/90 text-[#003820] text-xs font-bold px-2.5 py-1 rounded-xl inline-flex items-center gap-1 shrink-0 tabular-nums">
+                    <Star size={12} className="fill-[#cca730] text-[#cca730]" />
+                    {restaurant.rating}
+                  </span>
+                )}
               </div>
             </div>
 
             <div className="p-5 space-y-4">
-              <p className="text-sm text-[#404942] leading-relaxed">{restaurant.description}</p>
+              {restaurant.description && (
+                <p className="text-sm text-[#404942] leading-relaxed">{restaurant.description}</p>
+              )}
               <div className="space-y-2 text-xs text-[#404942]">
-                <p className="flex items-center gap-2">
-                  <MapPin size={15} className="text-[#0f5132]" />
-                  {restaurant.address}
-                </p>
-                <p className="flex items-center gap-2">
-                  <Clock size={15} className="text-[#0f5132]" />
-                  {restaurant.hours}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-2 min-w-0">
+                    <MapPin size={15} className="text-[#0f5132] shrink-0" />
+                    <span className="truncate">{restaurant.address}</span>
+                  </p>
+                  <a
+                    href={
+                      restaurant.googleMapsUrl ||
+                      (typeof restaurant.lat === 'number' && typeof restaurant.lng === 'number'
+                        ? `https://www.google.com/maps/search/?api=1&query=${restaurant.lat},${restaurant.lng}`
+                        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                            `أبوحمص البحيرة ${restaurant.address}`
+                          )}`)
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1 rounded-lg bg-[#f1f4f2] text-[#003820] font-bold inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Navigation size={12} />
+                    الخريطة
+                  </a>
+                </div>
+                {restaurant.hours?.trim() && (
+                  <p className="flex items-center gap-2">
+                    <Clock size={15} className="text-[#0f5132] shrink-0" />
+                    {restaurant.hours}
+                  </p>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <a
-                  href={`tel:${restaurant.phone}`}
-                  onClick={() =>
-                    void logAnalyticsEvent({
-                      eventType: 'call_click',
-                      targetId: restaurant.id,
-                      targetName: restaurant.name,
-                    })
-                  }
-                  className="min-h-[46px] bg-[#f1f4f2] text-[#003820] text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
-                >
-                  <Phone size={15} />
-                  اتصال مباشر
-                </a>
-                <a
-                  href={buildWhatsAppUrl(restaurant.whatsapp || restaurant.phone)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[46px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
-                >
-                  <MessageCircle size={15} />
-                  واتساب المطعم
-                </a>
-              </div>
+              {(restaurant.phone?.trim() || restaurant.whatsapp?.trim()) && (
+                <div className={`grid gap-2.5 ${restaurant.phone?.trim() ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  {restaurant.phone?.trim() && (
+                    <a
+                      href={`tel:${restaurant.phone}`}
+                      onClick={() =>
+                        void logAnalyticsEvent({
+                          eventType: 'call_click',
+                          targetId: restaurant.id,
+                          targetName: restaurant.name,
+                        })
+                      }
+                      className="min-h-[46px] bg-[#f1f4f2] text-[#003820] text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
+                    >
+                      <Phone size={15} />
+                      اتصال مباشر
+                    </a>
+                  )}
+                  {(restaurant.whatsapp || restaurant.phone)?.trim() && (
+                    <a
+                      href={buildWhatsAppUrl(restaurant.whatsapp || restaurant.phone)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[46px] bg-[#e6f4ec] text-[#0f5132] text-xs font-bold rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
+                    >
+                      <MessageCircle size={15} />
+                      واتساب المطعم
+                    </a>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </FadeInUp>
@@ -332,26 +397,28 @@ export const RestaurantProfilePage: React.FC = () => {
           <QRCodeCard
             title={restaurant.name}
             code={restaurant.qrCode || `REST-${restaurant.id.toUpperCase()}`}
-            shareUrl={`${window.location.origin}/restaurants/${restaurant.id}/menu`}
-            subtitle="امسح الباركود لفتح المنيو الرقمي والطلب الفوري"
+            shareUrl={`${window.location.origin}/restaurants/${restaurant.id}`}
+            subtitle="شارك البطاقة مع عائلتك لحفظ بيانات المطعم والتواصل السريع"
             phone={restaurant.phone}
             area={restaurant.area}
-            specialty={restaurant.specialty}
+            specialty={restaurant.subCategory || restaurant.specialty}
           />
         </FadeInUp>
       </div>
 
-      <AnimatedStickyBar className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#e4ece7] p-3.5 pb-safe">
-        <div className="max-w-4xl mx-auto">
-          <Link
-            to={`/restaurants/${restaurant.id}/menu`}
-            className="w-full min-h-[50px] bg-[#003820] text-white font-bold text-sm rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
-          >
-            <UtensilsCrossed size={18} />
-            تصفح قائمة الطعام واطلب الآن
-          </Link>
-        </div>
-      </AnimatedStickyBar>
+      {restaurant.menuItems && restaurant.menuItems.length > 0 && (
+        <AnimatedStickyBar className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#e4ece7] p-3.5 pb-safe">
+          <div className="max-w-4xl mx-auto">
+            <Link
+              to={`/restaurants/${restaurant.id}/menu`}
+              className="w-full min-h-[50px] bg-[#003820] text-white font-bold text-sm rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
+            >
+              <UtensilsCrossed size={18} />
+              تصفح قائمة الطعام واطلب الآن
+            </Link>
+          </div>
+        </AnimatedStickyBar>
+      )}
     </StackLayout>
   );
 };

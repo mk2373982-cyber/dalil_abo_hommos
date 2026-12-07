@@ -102,10 +102,12 @@ export interface Place {
   name: string;
   categoryId: string;
   categorySlug: string;
+  mainCategoryName?: string;
   specialty?: string;
   subCategory?: string;
   area: string;
   address: string;
+  googleMapsUrl?: string;
   lat?: number;
   lng?: number;
   phone: string;
