@@ -2,14 +2,45 @@ const CLOUD_NAME = 'i5ye3vg6';
 const UPLOAD_PRESET = 'dalil_uploads';
 const MAX_INPUT_SIZE_BYTES = 15 * 1024 * 1024; // 15MB raw input limit
 
+export interface WebPUploadOptions {
+  maxWidth?: number;
+  maxHeight?: number;
+  quality?: number;
+}
+
+export interface WebPUploadResult {
+  secureUrl: string;
+  originalBytes: number;
+  webpBytes: number;
+  savedPercent: number;
+}
+
+export function formatBytesReadable(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+export function formatWebPUploadSuccessMessage(result: WebPUploadResult): string {
+  const after = formatBytesReadable(result.webpBytes);
+  const before = formatBytesReadable(result.originalBytes);
+  if (result.savedPercent > 0) {
+    return `تم ضغط الصورة لـ WebP ورفعها (${after} بدل ${before} — توفير ${result.savedPercent}%)`;
+  }
+  return `تم تحويل الصورة لـ WebP ورفعها (${after})`;
+}
+
 /**
  * تحويل أي صورة يختارها المستخدم إلى صيغة WebP وضغطها على جهاز العميل قبل الرفع
- * بحد أقصى للعرض 1200px وجودة 0.8
+ * بحد أقصى للأبعاد 1200px وجودة 0.8 افتراضياً
  */
 export async function convertToWebP(
   file: File,
   maxWidth = 1200,
-  quality = 0.8
+  quality = 0.8,
+  maxHeight = maxWidth
 ): Promise<Blob> {
   if (!file.type.startsWith('image/')) {
     throw new Error('يرجى اختيار ملف صورة صالح (JPG أو PNG أو WebP)');
@@ -31,9 +62,10 @@ export async function convertToWebP(
         return;
       }
 
-      if (width > maxWidth) {
-        height = Math.round((height * maxWidth) / width);
-        width = maxWidth;
+      if (width > maxWidth || height > maxHeight) {
+        const scale = Math.min(maxWidth / width, maxHeight / height);
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
       }
 
       const canvas = document.createElement('canvas');
@@ -70,16 +102,17 @@ export async function convertToWebP(
 }
 
 /**
- * ضغط الصورة وتحويلها إلى WebP ثم رفعها مباشرة إلى Cloudinary وإرجاع رابط secure_url
+ * ضغط الصورة وتحويلها إلى WebP ثم رفعها مباشرة إلى Cloudinary مع إرجاع تفاصيل الحجم والرابط
  */
-export async function uploadImageToCloudinary(
+export async function uploadImageToCloudinaryWithInfo(
   file: File,
-  options?: { maxWidth?: number; quality?: number }
-): Promise<string> {
+  options?: WebPUploadOptions
+): Promise<WebPUploadResult> {
   const maxWidth = options?.maxWidth ?? 1200;
+  const maxHeight = options?.maxHeight ?? maxWidth;
   const quality = options?.quality ?? 0.8;
 
-  const webpBlob = await convertToWebP(file, maxWidth, quality);
+  const webpBlob = await convertToWebP(file, maxWidth, quality, maxHeight);
   const formData = new FormData();
   const safeBaseName =
     file.name
@@ -118,5 +151,28 @@ export async function uploadImageToCloudinary(
     throw new Error('لم يتم استلام رابط الصورة بعد الرفع، يرجى المحاولة مرة أخرى');
   }
 
-  return data.secure_url;
+  const originalBytes = file.size;
+  const webpBytes = webpBlob.size;
+  const savedPercent =
+    originalBytes > 0 && webpBytes < originalBytes
+      ? Math.round(((originalBytes - webpBytes) / originalBytes) * 100)
+      : 0;
+
+  return {
+    secureUrl: data.secure_url,
+    originalBytes,
+    webpBytes,
+    savedPercent,
+  };
+}
+
+/**
+ * ضغط الصورة وتحويلها إلى WebP ثم رفعها مباشرة إلى Cloudinary وإرجاع رابط secure_url
+ */
+export async function uploadImageToCloudinary(
+  file: File,
+  options?: WebPUploadOptions
+): Promise<string> {
+  const result = await uploadImageToCloudinaryWithInfo(file, options);
+  return result.secureUrl;
 }

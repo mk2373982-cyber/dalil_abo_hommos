@@ -27,6 +27,11 @@ import {
 import { useApp } from '../../context/AppContext';
 import { AdminShell, CivicImage, QRCodeCard } from '../../components/SharedUI';
 import {
+  CompactWebPUploadButton,
+  MultiWebPUploadButton,
+  WebPImageUploadField,
+} from '../../components/WebPImageUploadField';
+import {
   AnimatedEmptyState,
   AnimatedFilterChip,
   AnimatedListContainer,
@@ -99,6 +104,10 @@ export const AdminPlacesPage: React.FC = () => {
     qrCode: '',
   });
   const [saving, setSaving] = useState(false);
+  const [activeUploadsCount, setActiveUploadsCount] = useState(0);
+  const handleUploadingChange = (busy: boolean) => {
+    setActiveUploadsCount((prev) => Math.max(0, prev + (busy ? 1 : -1)));
+  };
 
   useEffect(() => {
     if (!editorOpen && !qrTarget && !deleteTarget) return;
@@ -451,7 +460,7 @@ export const AdminPlacesPage: React.FC = () => {
   return (
     <AdminShell
       title="إدارة الأماكن والأنشطة"
-      subtitle="محرر متكامل للأماكن، المواعيد المنظمة، قوائم الطعام، الخدمات، ومعرض الصور (روابط URL)"
+      subtitle="محرر متكامل للأماكن، المواعيد المنظمة، قوائم الطعام، الخدمات، ومعرض الصور (رفع WebP مضغوط تلقائياً أو روابط URL)"
       headerAction={
         !isAuditor ? (
           <button
@@ -842,7 +851,7 @@ export const AdminPlacesPage: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-3">
                       <div className="space-y-1">
                         <label className="text-xs font-bold">قيمة الكشف (للعيادات فقط - اختياري)</label>
                         <input
@@ -859,15 +868,16 @@ export const AdminPlacesPage: React.FC = () => {
                           className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#f1f4f2] focus:bg-white border border-transparent focus:border-[#0f5132] outline-none text-sm tabular-nums"
                         />
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-xs font-bold">رابط صورة الواجهة (URL مباشر)</label>
-                        <input
-                          type="url"
-                          dir="ltr"
+                      <div className="p-3.5 rounded-2xl bg-[#f7faf8] border border-[#e4ece7]">
+                        <WebPImageUploadField
+                          label="صورة الواجهة (رفع مباشر أو رابط URL)"
                           value={form.imageUrl || ''}
-                          onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
-                          placeholder="https://..."
-                          className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#f1f4f2] focus:bg-white border border-transparent focus:border-[#0f5132] outline-none text-xs font-mono text-left"
+                          onChange={(nextUrl) => setForm((prev) => ({ ...prev, imageUrl: nextUrl }))}
+                          onToast={showToast}
+                          onUploadingChange={handleUploadingChange}
+                          maxWidth={1200}
+                          quality={0.78}
+                          disabled={isAuditor}
                         />
                       </div>
                     </div>
@@ -1244,14 +1254,32 @@ export const AdminPlacesPage: React.FC = () => {
                               placeholder="وصف قصير للصنف"
                               className="min-h-[36px] px-2.5 rounded-xl bg-white border border-[#d7dbd9] text-xs"
                             />
-                            <input
-                              type="url"
-                              dir="ltr"
-                              value={item.imageUrl || ''}
-                              onChange={(e) => updateMenuItem(idx, { imageUrl: e.target.value })}
-                              placeholder="رابط صورة URL (اختياري)"
-                              className="min-h-[36px] px-2.5 rounded-xl bg-white border border-[#d7dbd9] text-xs font-mono text-left"
-                            />
+                            <div className="flex items-center gap-1.5">
+                              {item.imageUrl && (
+                                <img
+                                  src={item.imageUrl}
+                                  alt={item.name || 'صورة الصنف'}
+                                  className="w-9 h-9 rounded-lg object-cover border border-[#d7dbd9] shrink-0"
+                                />
+                              )}
+                              <input
+                                type="url"
+                                dir="ltr"
+                                value={item.imageUrl || ''}
+                                onChange={(e) => updateMenuItem(idx, { imageUrl: e.target.value })}
+                                placeholder="رابط صورة URL أو ارفع WebP"
+                                className="min-w-0 flex-1 min-h-[36px] px-2.5 rounded-xl bg-white border border-[#d7dbd9] text-xs font-mono text-left"
+                              />
+                              <CompactWebPUploadButton
+                                hasImage={Boolean(item.imageUrl)}
+                                onUploaded={(res) => updateMenuItem(idx, { imageUrl: res.secureUrl })}
+                                onToast={showToast}
+                                onUploadingChange={handleUploadingChange}
+                                maxWidth={800}
+                                quality={0.78}
+                                disabled={isAuditor}
+                              />
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -1334,16 +1362,40 @@ export const AdminPlacesPage: React.FC = () => {
                           معرض الصور والمنتجات ({(form.gallery || []).length} / {MAX_GALLERY_ITEMS})
                         </p>
                         <p className="text-[11px] text-[#707971]">
-                          يعتمد المعرض على روابط صور URL مباشرة (لا يوجد رفع ملفات محلية).
+                          ارفع صوراً مباشرة (تُضغط وتُحول تلقائياً إلى WebP لتوفير المساحة) أو أضف روابط URL.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={addGalleryItem}
-                        className="min-h-[36px] px-3 rounded-xl bg-[#003820] text-white text-xs font-bold inline-flex items-center gap-1"
-                      >
-                        <Plus size={14} /> إضافة رابط صورة
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <MultiWebPUploadButton
+                          remainingSlots={MAX_GALLERY_ITEMS - (form.gallery || []).length}
+                          onBatchUploaded={(items) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              gallery: [
+                                ...(prev.gallery || []),
+                                ...items.map((entry) => ({
+                                  title: entry.title,
+                                  subtitle: '',
+                                  tag: '',
+                                  imageUrl: entry.result.secureUrl,
+                                })),
+                              ].slice(0, MAX_GALLERY_ITEMS),
+                            }))
+                          }
+                          onToast={showToast}
+                          onUploadingChange={handleUploadingChange}
+                          maxWidth={1200}
+                          quality={0.78}
+                          disabled={isAuditor}
+                        />
+                        <button
+                          type="button"
+                          onClick={addGalleryItem}
+                          className="min-h-[36px] px-3 rounded-xl bg-[#003820] text-white text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Plus size={14} /> إضافة رابط يدوي
+                        </button>
+                      </div>
                     </div>
                     <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
                       {(form.gallery || []).map((item, idx) => (
@@ -1376,14 +1428,32 @@ export const AdminPlacesPage: React.FC = () => {
                             </button>
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <input
-                              type="url"
-                              dir="ltr"
-                              value={item.imageUrl}
-                              onChange={(e) => updateGalleryItem(idx, { imageUrl: e.target.value })}
-                              placeholder="https://example.com/photo.jpg"
-                              className="w-full min-h-[36px] px-2.5 rounded-xl bg-white border border-[#d7dbd9] text-xs font-mono text-left"
-                            />
+                            <div className="flex items-center gap-1.5">
+                              {item.imageUrl && (
+                                <img
+                                  src={item.imageUrl}
+                                  alt={item.title || 'صورة المعرض'}
+                                  className="w-9 h-9 rounded-lg object-cover border border-[#d7dbd9] shrink-0"
+                                />
+                              )}
+                              <input
+                                type="url"
+                                dir="ltr"
+                                value={item.imageUrl}
+                                onChange={(e) => updateGalleryItem(idx, { imageUrl: e.target.value })}
+                                placeholder="https://... أو ارفع صورة WebP"
+                                className="min-w-0 flex-1 min-h-[36px] px-2.5 rounded-xl bg-white border border-[#d7dbd9] text-xs font-mono text-left"
+                              />
+                              <CompactWebPUploadButton
+                                hasImage={Boolean(item.imageUrl)}
+                                onUploaded={(res) => updateGalleryItem(idx, { imageUrl: res.secureUrl })}
+                                onToast={showToast}
+                                onUploadingChange={handleUploadingChange}
+                                maxWidth={1200}
+                                quality={0.78}
+                                disabled={isAuditor}
+                              />
+                            </div>
                             <input
                               type="text"
                               value={item.subtitle || ''}
@@ -1413,11 +1483,15 @@ export const AdminPlacesPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={saving || isAuditor}
+                    disabled={saving || isAuditor || activeUploadsCount > 0}
                     className="min-h-[44px] px-6 rounded-2xl bg-[#003820] text-white text-sm font-bold flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <Check size={16} />
-                    {saving ? 'جارٍ الحفظ...' : 'حفظ ونشر في الدليل'}
+                    {activeUploadsCount > 0
+                      ? 'جارٍ ضغط ورفع الصور...'
+                      : saving
+                        ? 'جارٍ الحفظ...'
+                        : 'حفظ ونشر في الدليل'}
                   </button>
                 </div>
               </div>
@@ -1687,6 +1761,7 @@ export const AdminRequestsPage: React.FC = () => {
       const parsedPrice = Number(p.price);
       const parsedArea = Number(p.areaSqm);
       const isResidential = propertyType === 'apartment';
+      const cleanPropertyImageUrl = typeof p.imageUrl === 'string' ? p.imageUrl.trim().slice(0, 600) : '';
 
       await publishSubmissionAsProperty(
         sub.id,
@@ -1715,6 +1790,7 @@ export const AdminRequestsPage: React.FC = () => {
           address: String(p.address || p.area || 'أبوحمص'),
           phone: String(p.phone || sub.submitterPhone),
           whatsapp: String(p.whatsapp || p.phone || sub.submitterPhone),
+          ...(cleanPropertyImageUrl ? { imageUrl: cleanPropertyImageUrl } : {}),
           agencyId: p.agencyId ? String(p.agencyId) : undefined,
           agencyName: p.agencyName ? String(p.agencyName) : undefined,
           verified: false,

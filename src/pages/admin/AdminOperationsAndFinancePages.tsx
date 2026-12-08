@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { AdminShell } from '../../components/SharedUI';
+import { WebPImageUploadField } from '../../components/WebPImageUploadField';
 import { AnimatedFilterChip, FadeInUp } from '../../components/MotionEffects';
 import { buildWhatsAppUrl } from '../../lib/formatters';
 import { buildMerchantWhatsAppReport, computePlacePerformance } from '../../lib/merchantReport';
@@ -231,6 +232,8 @@ export const AdminCampaignsPage: React.FC = () => {
   const [newOfferVip, setNewOfferVip] = useState(false);
   const [newOfferFeatured, setNewOfferFeatured] = useState(true);
   const [newOfferTags, setNewOfferTags] = useState('');
+  const [newOfferImageUrl, setNewOfferImageUrl] = useState('');
+  const [uploadingOfferImage, setUploadingOfferImage] = useState(false);
   const defaultExpiry = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() + 30);
@@ -276,6 +279,7 @@ export const AdminCampaignsPage: React.FC = () => {
       featured: newOfferFeatured,
       vip: newOfferVip ? true : undefined,
       tags: parsedTags.length > 0 ? parsedTags : undefined,
+      ...(newOfferImageUrl.trim() ? { imageUrl: newOfferImageUrl.trim() } : {}),
     };
     try {
       await saveOffer(offer);
@@ -283,6 +287,7 @@ export const AdminCampaignsPage: React.FC = () => {
       setSelectedOfferPlaceId('');
       setNewOfferPlace('');
       setNewOfferTags('');
+      setNewOfferImageUrl('');
       setNewOfferVip(false);
       setNewOfferFeatured(true);
       setNewOfferExpiresAt(defaultExpiry);
@@ -457,6 +462,18 @@ export const AdminCampaignsPage: React.FC = () => {
               placeholder="وسوم اختيارية للفلترة (مثال: توصيل، مشويات، عائلات)"
               className="w-full min-h-[42px] px-3.5 rounded-2xl bg-[#f1f4f2] text-xs outline-none"
             />
+            <div className="p-3 rounded-2xl bg-[#f7faf8] border border-[#e4ece7]">
+              <WebPImageUploadField
+                label="صورة العرض (اختياري)"
+                value={newOfferImageUrl}
+                onChange={setNewOfferImageUrl}
+                onToast={showToast}
+                onUploadingChange={setUploadingOfferImage}
+                maxWidth={1000}
+                quality={0.78}
+                disabled={isAuditor}
+              />
+            </div>
             <div className="flex flex-wrap items-center gap-4 pt-1">
               <label className="flex items-center gap-2 text-xs font-bold text-[#003820] cursor-pointer">
                 <input
@@ -479,10 +496,14 @@ export const AdminCampaignsPage: React.FC = () => {
             </div>
               <button
                 type="submit"
-                disabled={isAuditor}
+                disabled={isAuditor || uploadingOfferImage}
                 className="w-full min-h-[46px] rounded-2xl bg-[#003820] disabled:opacity-50 text-white text-sm font-bold"
               >
-                {isAuditor ? 'وضع القراءة فقط' : 'نشر في تبويب «التخفيضات»'}
+                {uploadingOfferImage
+                  ? 'جارٍ ضغط ورفع صورة العرض...'
+                  : isAuditor
+                    ? 'وضع القراءة فقط'
+                    : 'نشر في تبويب «التخفيضات»'}
               </button>
             </form>
           </FadeInUp>

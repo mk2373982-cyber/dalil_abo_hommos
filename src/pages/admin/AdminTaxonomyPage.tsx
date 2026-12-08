@@ -15,7 +15,6 @@ import {
   Eye,
   EyeOff,
   GripVertical,
-  Image as ImageIcon,
   Layers,
   MapPin,
   Palette,
@@ -32,6 +31,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { AdminShell, CivicImage } from '../../components/SharedUI';
+import { WebPImageUploadField } from '../../components/WebPImageUploadField';
 import { AnimatedFilterChip, FadeInUp } from '../../components/MotionEffects';
 import { COLOR_PRESETS, DynamicCategoryIcon, getIconComponent, ICON_LIBRARY } from '../../lib/icons';
 import {
@@ -1962,18 +1962,17 @@ export const AdminTaxonomyPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-[#181c1c] flex items-center gap-1.5">
-                  <ImageIcon size={15} className="text-[#0f5132]" />
-                  أو رابط صورة مخصصة بدل الأيقونة (اختياري)
-                </label>
-                <input
-                  type="url"
-                  dir="ltr"
+              <div className="p-3.5 rounded-2xl bg-[#f7faf8] border border-[#e4ece7]">
+                <WebPImageUploadField
+                  label="صورة مخصصة بدل الأيقونة (اختياري)"
                   value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
-                  placeholder="https://example.com/category-icon.png"
-                  className="w-full min-h-[44px] px-4 rounded-2xl bg-[#f1f4f2] focus:bg-white border border-transparent focus:border-[#0f5132] outline-none text-xs font-mono text-left"
+                  onChange={setImageUrl}
+                  onToast={showToast}
+                  maxWidth={512}
+                  quality={0.82}
+                  placeholder="https://example.com/category-icon.webp"
+                  helperText="تُضغط وتُحول تلقائياً إلى WebP بحجم مصغّر (512px) بدل الأيقونة"
+                  disabled={isAuditor}
                 />
               </div>
 

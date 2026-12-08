@@ -10,6 +10,7 @@ export default defineConfig({
       'src/lib/__tests__/arabicSearch.test.ts',
       'src/lib/__tests__/workingHours.test.ts',
       'src/lib/__tests__/csvDirectory.test.ts',
+      'src/lib/__tests__/cloudinaryUpload.test.ts',
     ],
     exclude: ['**/node_modules/**', '**/dist/**'],
     environment: 'node',

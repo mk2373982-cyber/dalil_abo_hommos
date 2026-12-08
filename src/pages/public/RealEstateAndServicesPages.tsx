@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { CivicImage, PublicRootLayout, QRCodeCard, StackLayout } from '../../components/SharedUI';
+import { WebPImageUploadField } from '../../components/WebPImageUploadField';
 import { ListingSeo } from '../../components/ListingSeo';
 import {
   AnimatedEmptyState,
@@ -568,6 +569,8 @@ export const AgencyProfileAndAddPropertyPage: React.FC = () => {
   );
   const [contactName, setContactName] = useState(savedProfile.name || '');
   const [contactPhone, setContactPhone] = useState(savedProfile.phone || '');
+  const [propertyImageUrl, setPropertyImageUrl] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -607,6 +610,7 @@ export const AgencyProfileAndAddPropertyPage: React.FC = () => {
           area,
           agencyId: agency?.id || '',
           agencyName: agency?.name || '',
+          ...(propertyImageUrl.trim() ? { imageUrl: propertyImageUrl.trim() } : {}),
         },
       });
       navigate(`/track/${sub.trackingToken}`);
@@ -805,13 +809,30 @@ export const AgencyProfileAndAddPropertyPage: React.FC = () => {
               />
             </div>
 
+            <div className="p-3.5 rounded-2xl bg-[#f7faf8] border border-[#e4ece7]">
+              <WebPImageUploadField
+                label="صورة العقار (اختياري)"
+                value={propertyImageUrl}
+                onChange={setPropertyImageUrl}
+                onToast={showToast}
+                onUploadingChange={setUploadingImage}
+                maxWidth={1200}
+                quality={0.78}
+                hideUrlInput
+              />
+            </div>
+
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full min-h-[50px] bg-[#003820] text-white font-bold text-sm rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform"
+              disabled={submitting || uploadingImage}
+              className="w-full min-h-[50px] bg-[#003820] text-white font-bold text-sm rounded-2xl flex items-center justify-center gap-2 active:scale-95 transition-transform disabled:opacity-50"
             >
               <ShieldCheck size={18} />
-              {submitting ? 'جارٍ إرسال الإعلان للمراجعة...' : 'إرسال الإعلان للمراجعة والاعتماد'}
+              {uploadingImage
+                ? 'جارٍ ضغط ورفع صورة العقار...'
+                : submitting
+                  ? 'جارٍ إرسال الإعلان للمراجعة...'
+                  : 'إرسال الإعلان للمراجعة والاعتماد'}
             </button>
           </form>
         </FadeInUp>

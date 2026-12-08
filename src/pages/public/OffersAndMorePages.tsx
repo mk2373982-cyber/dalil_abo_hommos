@@ -70,7 +70,10 @@ import {
 } from '../../lib/categoryFilters';
 import { usePageSeo } from '../../lib/shareCard';
 import { evaluateOpenStatus } from '../../lib/workingHours';
-import { uploadImageToCloudinary } from '../../utils/cloudinaryUpload';
+import {
+  formatWebPUploadSuccessMessage,
+  uploadImageToCloudinaryWithInfo,
+} from '../../utils/cloudinaryUpload';
 import type { Submission } from '../../types';
 
 const SUBMISSION_TYPE_LABELS: Record<Submission['type'], string> = {
@@ -1514,9 +1517,9 @@ export const SuggestPlacePage: React.FC = () => {
     if (!file) return;
     setUploadingMainImage(true);
     try {
-      const secureUrl = await uploadImageToCloudinary(file);
-      setImageUrl(secureUrl);
-      showToast('تم ضغط الصورة بصيغة WebP ورفعها بنجاح', 'success');
+      const result = await uploadImageToCloudinaryWithInfo(file, { maxWidth: 1200, quality: 0.78 });
+      setImageUrl(result.secureUrl);
+      showToast(formatWebPUploadSuccessMessage(result), 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'فشل رفع الصورة، حاول مرة أخرى', 'error');
     } finally {
@@ -1530,9 +1533,9 @@ export const SuggestPlacePage: React.FC = () => {
     if (!file) return;
     setUploadingMenuImage(true);
     try {
-      const secureUrl = await uploadImageToCloudinary(file);
-      setMenuImageUrl(secureUrl);
-      showToast('تم ضغط صورة المينيو ورفعها بنجاح', 'success');
+      const result = await uploadImageToCloudinaryWithInfo(file, { maxWidth: 1200, quality: 0.78 });
+      setMenuImageUrl(result.secureUrl);
+      showToast(formatWebPUploadSuccessMessage(result), 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'فشل رفع صورة المينيو، حاول مرة أخرى', 'error');
     } finally {
