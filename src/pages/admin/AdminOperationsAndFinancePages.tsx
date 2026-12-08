@@ -500,7 +500,7 @@ export const AdminCampaignsPage: React.FC = () => {
                 className="w-full min-h-[46px] rounded-2xl bg-[#003820] disabled:opacity-50 text-white text-sm font-bold"
               >
                 {uploadingOfferImage
-                  ? 'جارٍ ضغط ورفع صورة العرض...'
+                  ? 'جارٍ رفع صورة العرض...'
                   : isAuditor
                     ? 'وضع القراءة فقط'
                     : 'نشر في تبويب «التخفيضات»'}

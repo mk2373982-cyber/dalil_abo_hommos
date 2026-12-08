@@ -70,10 +70,7 @@ import {
 } from '../../lib/categoryFilters';
 import { usePageSeo } from '../../lib/shareCard';
 import { evaluateOpenStatus } from '../../lib/workingHours';
-import {
-  formatWebPUploadSuccessMessage,
-  uploadImageToCloudinaryWithInfo,
-} from '../../utils/cloudinaryUpload';
+import { uploadImageToCloudinary } from '../../utils/cloudinaryUpload';
 import type { Submission } from '../../types';
 
 const SUBMISSION_TYPE_LABELS: Record<Submission['type'], string> = {
@@ -1517,9 +1514,9 @@ export const SuggestPlacePage: React.FC = () => {
     if (!file) return;
     setUploadingMainImage(true);
     try {
-      const result = await uploadImageToCloudinaryWithInfo(file, { maxWidth: 1200, quality: 0.78 });
-      setImageUrl(result.secureUrl);
-      showToast(formatWebPUploadSuccessMessage(result), 'success');
+      const secureUrl = await uploadImageToCloudinary(file, { maxWidth: 1200, quality: 0.78 });
+      setImageUrl(secureUrl);
+      showToast('تم رفع الصورة بنجاح', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'فشل رفع الصورة، حاول مرة أخرى', 'error');
     } finally {
@@ -1533,9 +1530,9 @@ export const SuggestPlacePage: React.FC = () => {
     if (!file) return;
     setUploadingMenuImage(true);
     try {
-      const result = await uploadImageToCloudinaryWithInfo(file, { maxWidth: 1200, quality: 0.78 });
-      setMenuImageUrl(result.secureUrl);
-      showToast(formatWebPUploadSuccessMessage(result), 'success');
+      const secureUrl = await uploadImageToCloudinary(file, { maxWidth: 1200, quality: 0.78 });
+      setMenuImageUrl(secureUrl);
+      showToast('تم رفع صورة المينيو بنجاح', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'فشل رفع صورة المينيو، حاول مرة أخرى', 'error');
     } finally {
@@ -1800,7 +1797,7 @@ export const SuggestPlacePage: React.FC = () => {
               <div>
                 <h2 className="text-sm font-bold text-[#003820]">2. صورة المكان أو اللوجو *</h2>
                 <p className="text-[11px] text-[#707971]">
-                  تُضغط وتُحول تلقائياً إلى WebP لسرعة التحميل
+                  ارفع صورة واضحة من جهازك لسرعة المراجعة والنشر
                 </p>
               </div>
               <span className="text-[11px] font-bold text-[#0f5132] bg-[#e6f4ec] px-2.5 py-1 rounded-xl shrink-0">
@@ -1819,7 +1816,7 @@ export const SuggestPlacePage: React.FC = () => {
                   {uploadingMainImage && (
                     <div className="absolute inset-0 bg-[#003820]/65 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-white">
                       <Loader2 size={28} className="animate-spin" />
-                      <span className="text-xs font-bold">جارٍ ضغط الصورة الجديدة ورفعها...</span>
+                      <span className="text-xs font-bold">جارٍ رفع الصورة الجديدة...</span>
                     </div>
                   )}
                 </div>
@@ -1852,7 +1849,7 @@ export const SuggestPlacePage: React.FC = () => {
                   <>
                     <Loader2 size={28} className="text-[#003820] animate-spin" />
                     <span className="text-xs font-bold text-[#003820]">
-                      جارٍ ضغط الصورة (WebP) ورفعها...
+                      جارٍ رفع الصورة...
                     </span>
                   </>
                 ) : (
@@ -1862,7 +1859,7 @@ export const SuggestPlacePage: React.FC = () => {
                       اضغط لاختيار صورة واضحة للواجهة أو اللوجو
                     </span>
                     <span className="text-[11px] text-[#707971]">
-                      يتم تقليل الحجم تلقائياً بحد أقصى 1200px بصيغة WebP
+                      يتم رفع الصورة مباشرة من جهازك
                     </span>
                   </>
                 )}
@@ -1992,7 +1989,7 @@ export const SuggestPlacePage: React.FC = () => {
                       {uploadingMenuImage ? (
                         <>
                           <Loader2 size={18} className="animate-spin" />
-                          <span>جارٍ ضغط ورفع صورة المينيو...</span>
+                          <span>جارٍ رفع صورة المينيو...</span>
                         </>
                       ) : (
                         <>

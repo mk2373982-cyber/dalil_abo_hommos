@@ -1970,8 +1970,6 @@ export const AdminTaxonomyPage: React.FC = () => {
                   onToast={showToast}
                   maxWidth={512}
                   quality={0.82}
-                  placeholder="https://example.com/category-icon.webp"
-                  helperText="تُضغط وتُحول تلقائياً إلى WebP بحجم مصغّر (512px) بدل الأيقونة"
                   disabled={isAuditor}
                 />
               </div>

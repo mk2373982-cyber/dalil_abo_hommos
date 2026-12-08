@@ -818,7 +818,6 @@ export const AgencyProfileAndAddPropertyPage: React.FC = () => {
                 onUploadingChange={setUploadingImage}
                 maxWidth={1200}
                 quality={0.78}
-                hideUrlInput
               />
             </div>
 
@@ -829,7 +828,7 @@ export const AgencyProfileAndAddPropertyPage: React.FC = () => {
             >
               <ShieldCheck size={18} />
               {uploadingImage
-                ? 'جارٍ ضغط ورفع صورة العقار...'
+                ? 'جارٍ رفع صورة العقار...'
                 : submitting
                   ? 'جارٍ إرسال الإعلان للمراجعة...'
                   : 'إرسال الإعلان للمراجعة والاعتماد'}

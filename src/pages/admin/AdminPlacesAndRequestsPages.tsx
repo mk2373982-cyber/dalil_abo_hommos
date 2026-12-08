@@ -283,21 +283,6 @@ export const AdminPlacesPage: React.FC = () => {
   };
 
   // --- Gallery helpers ---
-  const addGalleryItem = () => {
-    const cur = form.gallery || [];
-    if (cur.length >= MAX_GALLERY_ITEMS) {
-      showToast(`الحد الأقصى لمعرض الصور هو ${MAX_GALLERY_ITEMS} صورة`, 'error');
-      return;
-    }
-    const item: GalleryItem = {
-      title: '',
-      subtitle: '',
-      tag: '',
-      imageUrl: '',
-    };
-    setForm({ ...form, gallery: [...cur, item] });
-  };
-
   const updateGalleryItem = (idx: number, patch: Partial<GalleryItem>) => {
     const next = [...(form.gallery || [])];
     next[idx] = { ...next[idx], ...patch };
@@ -460,7 +445,7 @@ export const AdminPlacesPage: React.FC = () => {
   return (
     <AdminShell
       title="إدارة الأماكن والأنشطة"
-      subtitle="محرر متكامل للأماكن، المواعيد المنظمة، قوائم الطعام، الخدمات، ومعرض الصور (رفع WebP مضغوط تلقائياً أو روابط URL)"
+      subtitle="محرر متكامل للأماكن، المواعيد المنظمة، قوائم الطعام، الخدمات، ومعرض الصور"
       headerAction={
         !isAuditor ? (
           <button
@@ -870,7 +855,7 @@ export const AdminPlacesPage: React.FC = () => {
                       </div>
                       <div className="p-3.5 rounded-2xl bg-[#f7faf8] border border-[#e4ece7]">
                         <WebPImageUploadField
-                          label="صورة الواجهة (رفع مباشر أو رابط URL)"
+                          label="صورة الواجهة"
                           value={form.imageUrl || ''}
                           onChange={(nextUrl) => setForm((prev) => ({ ...prev, imageUrl: nextUrl }))}
                           onToast={showToast}
@@ -1254,31 +1239,45 @@ export const AdminPlacesPage: React.FC = () => {
                               placeholder="وصف قصير للصنف"
                               className="min-h-[36px] px-2.5 rounded-xl bg-white border border-[#d7dbd9] text-xs"
                             />
-                            <div className="flex items-center gap-1.5">
-                              {item.imageUrl && (
-                                <img
-                                  src={item.imageUrl}
-                                  alt={item.name || 'صورة الصنف'}
-                                  className="w-9 h-9 rounded-lg object-cover border border-[#d7dbd9] shrink-0"
+                            <div className="flex items-center justify-between gap-2 bg-white border border-[#d7dbd9] rounded-xl px-2.5 py-1">
+                              <div className="flex items-center gap-2 min-w-0">
+                                {item.imageUrl ? (
+                                  <img
+                                    src={item.imageUrl}
+                                    alt={item.name || 'صورة الصنف'}
+                                    className="w-8 h-8 rounded-lg object-cover border border-[#e4ece7] shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-8 h-8 rounded-lg bg-[#f1f4f2] text-[#707971] flex items-center justify-center shrink-0">
+                                    <ImageIcon size={14} />
+                                  </div>
+                                )}
+                                <span className="text-[11px] font-semibold text-[#404942] truncate">
+                                  {item.imageUrl ? 'صورة الصنف' : 'بدون صورة'}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <CompactWebPUploadButton
+                                  hasImage={Boolean(item.imageUrl)}
+                                  onUploaded={(secureUrl) => updateMenuItem(idx, { imageUrl: secureUrl })}
+                                  onToast={showToast}
+                                  onUploadingChange={handleUploadingChange}
+                                  maxWidth={800}
+                                  quality={0.78}
+                                  disabled={isAuditor}
                                 />
-                              )}
-                              <input
-                                type="url"
-                                dir="ltr"
-                                value={item.imageUrl || ''}
-                                onChange={(e) => updateMenuItem(idx, { imageUrl: e.target.value })}
-                                placeholder="رابط صورة URL أو ارفع WebP"
-                                className="min-w-0 flex-1 min-h-[36px] px-2.5 rounded-xl bg-white border border-[#d7dbd9] text-xs font-mono text-left"
-                              />
-                              <CompactWebPUploadButton
-                                hasImage={Boolean(item.imageUrl)}
-                                onUploaded={(res) => updateMenuItem(idx, { imageUrl: res.secureUrl })}
-                                onToast={showToast}
-                                onUploadingChange={handleUploadingChange}
-                                maxWidth={800}
-                                quality={0.78}
-                                disabled={isAuditor}
-                              />
+                                {item.imageUrl && (
+                                  <button
+                                    type="button"
+                                    disabled={isAuditor}
+                                    onClick={() => updateMenuItem(idx, { imageUrl: '' })}
+                                    className="w-8 h-8 rounded-lg bg-[#ffdad6]/70 hover:bg-[#ffdad6] text-[#93000a] flex items-center justify-center"
+                                    aria-label="حذف صورة الصنف"
+                                  >
+                                    <X size={13} />
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -1362,40 +1361,31 @@ export const AdminPlacesPage: React.FC = () => {
                           معرض الصور والمنتجات ({(form.gallery || []).length} / {MAX_GALLERY_ITEMS})
                         </p>
                         <p className="text-[11px] text-[#707971]">
-                          ارفع صوراً مباشرة (تُضغط وتُحول تلقائياً إلى WebP لتوفير المساحة) أو أضف روابط URL.
+                          ارفع صور المعرض مباشرة من جهازك لعرضها في صفحة المكان.
                         </p>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <MultiWebPUploadButton
-                          remainingSlots={MAX_GALLERY_ITEMS - (form.gallery || []).length}
-                          onBatchUploaded={(items) =>
-                            setForm((prev) => ({
-                              ...prev,
-                              gallery: [
-                                ...(prev.gallery || []),
-                                ...items.map((entry) => ({
-                                  title: entry.title,
-                                  subtitle: '',
-                                  tag: '',
-                                  imageUrl: entry.result.secureUrl,
-                                })),
-                              ].slice(0, MAX_GALLERY_ITEMS),
-                            }))
-                          }
-                          onToast={showToast}
-                          onUploadingChange={handleUploadingChange}
-                          maxWidth={1200}
-                          quality={0.78}
-                          disabled={isAuditor}
-                        />
-                        <button
-                          type="button"
-                          onClick={addGalleryItem}
-                          className="min-h-[36px] px-3 rounded-xl bg-[#003820] text-white text-xs font-bold inline-flex items-center gap-1"
-                        >
-                          <Plus size={14} /> إضافة رابط يدوي
-                        </button>
-                      </div>
+                      <MultiWebPUploadButton
+                        remainingSlots={MAX_GALLERY_ITEMS - (form.gallery || []).length}
+                        onBatchUploaded={(items) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            gallery: [
+                              ...(prev.gallery || []),
+                              ...items.map((entry) => ({
+                                title: entry.title,
+                                subtitle: '',
+                                tag: '',
+                                imageUrl: entry.secureUrl,
+                              })),
+                            ].slice(0, MAX_GALLERY_ITEMS),
+                          }))
+                        }
+                        onToast={showToast}
+                        onUploadingChange={handleUploadingChange}
+                        maxWidth={1200}
+                        quality={0.78}
+                        disabled={isAuditor}
+                      />
                     </div>
                     <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
                       {(form.gallery || []).map((item, idx) => (
@@ -1428,25 +1418,26 @@ export const AdminPlacesPage: React.FC = () => {
                             </button>
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <div className="flex items-center gap-1.5">
-                              {item.imageUrl && (
-                                <img
-                                  src={item.imageUrl}
-                                  alt={item.title || 'صورة المعرض'}
-                                  className="w-9 h-9 rounded-lg object-cover border border-[#d7dbd9] shrink-0"
-                                />
-                              )}
-                              <input
-                                type="url"
-                                dir="ltr"
-                                value={item.imageUrl}
-                                onChange={(e) => updateGalleryItem(idx, { imageUrl: e.target.value })}
-                                placeholder="https://... أو ارفع صورة WebP"
-                                className="min-w-0 flex-1 min-h-[36px] px-2.5 rounded-xl bg-white border border-[#d7dbd9] text-xs font-mono text-left"
-                              />
+                            <div className="flex items-center justify-between gap-2 bg-white border border-[#d7dbd9] rounded-xl px-2.5 py-1">
+                              <div className="flex items-center gap-2 min-w-0">
+                                {item.imageUrl ? (
+                                  <img
+                                    src={item.imageUrl}
+                                    alt={item.title || 'صورة المعرض'}
+                                    className="w-9 h-9 rounded-lg object-cover border border-[#e4ece7] shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-9 h-9 rounded-lg bg-[#f1f4f2] text-[#707971] flex items-center justify-center shrink-0">
+                                    <ImageIcon size={15} />
+                                  </div>
+                                )}
+                                <span className="text-[11px] font-semibold text-[#404942] truncate">
+                                  {item.imageUrl ? 'صورة مرفوعة' : 'اختر صورة'}
+                                </span>
+                              </div>
                               <CompactWebPUploadButton
                                 hasImage={Boolean(item.imageUrl)}
-                                onUploaded={(res) => updateGalleryItem(idx, { imageUrl: res.secureUrl })}
+                                onUploaded={(secureUrl) => updateGalleryItem(idx, { imageUrl: secureUrl })}
                                 onToast={showToast}
                                 onUploadingChange={handleUploadingChange}
                                 maxWidth={1200}
@@ -1488,7 +1479,7 @@ export const AdminPlacesPage: React.FC = () => {
                   >
                     <Check size={16} />
                     {activeUploadsCount > 0
-                      ? 'جارٍ ضغط ورفع الصور...'
+                      ? 'جارٍ رفع الصور...'
                       : saving
                         ? 'جارٍ الحفظ...'
                         : 'حفظ ونشر في الدليل'}
