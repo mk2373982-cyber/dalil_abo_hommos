@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -56,6 +56,13 @@ import {
   sortPlacesByPromoPriority,
 } from '../../lib/promoFilters';
 import { matchesCategorySlugOrMainName } from '../../lib/csvDirectory';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import {
+  SEARCH_ANALYTICS_IDLE_MS,
+  SEARCH_ANALYTICS_MIN_LENGTH,
+  SEARCH_DEBOUNCE_MS,
+  shouldLogSearchAnalytics,
+} from '../../lib/searchAnalytics';
 import type { Category } from '../../types';
 import abuhomsCommunityHero from '../../assets/images/abuhoms_community_hero_1795274712106.jpg';
 
@@ -94,8 +101,10 @@ export const HomePage: React.FC = () => {
   const [bannerIndex, setBannerIndex] = useState(0);
   const [selectedHomePromo, setSelectedHomePromo] = useState<string | null>(null);
 
+  const debouncedHeroQuery = useDebouncedValue(heroQuery, SEARCH_DEBOUNCE_MS);
+
   const heroSuggestions = useMemo(() => {
-    const q = heroQuery.trim();
+    const q = debouncedHeroQuery.trim();
     if (q.length < 1) return [];
     return filterByArabicQueryOrFallback(
       places,
@@ -105,7 +114,7 @@ export const HomePage: React.FC = () => {
         ).join(' ')}`,
       q
     ).slice(0, 5);
-  }, [places, heroQuery]);
+  }, [places, debouncedHeroQuery]);
 
   const activeCampaigns = useMemo(() => campaigns.filter((c) => c.active), [campaigns]);
   const featuredPlaces = useMemo(() => {
@@ -819,8 +828,8 @@ export const HomePage: React.FC = () => {
   );
 };
 
-/** Incremental render batch size for search results (keeps typing cheap on large catalogs). */
-const SEARCH_PAGE_SIZE = 24;
+/** Incremental render batch size for search results (15–20 cards per batch, 0 server reads). */
+const SEARCH_PAGE_SIZE = 18;
 
 export const SearchPage: React.FC = () => {
   const { places, properties, offers, activeCategories, activePromoFilters, logAnalyticsEvent, showToast } =
@@ -835,12 +844,10 @@ export const SearchPage: React.FC = () => {
   const [userCoords, setUserCoords] = useState<GeoCoords | null>(null);
   const [locating, setLocating] = useState<boolean>(false);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => getRecentSearches());
-  const [loggedZero, setLoggedZero] = useState<string>('');
 
-  // Defer the query used for matching so fast typing does not re-render the whole
-  // results tree (and hundreds of DOM nodes) on every keystroke.
-  const deferredQuery = useDeferredValue(query);
-  const qNorm = normalizeArabic(deferredQuery);
+  // 400ms debounce so fast typing never triggers redundant filtering or DOM churn per keystroke.
+  const debouncedQuery = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
+  const qNorm = normalizeArabic(debouncedQuery);
 
   const [placesShown, setPlacesShown] = useState<number>(SEARCH_PAGE_SIZE);
   const [propsShown, setPropsShown] = useState<number>(SEARCH_PAGE_SIZE);
@@ -907,9 +914,9 @@ export const SearchPage: React.FC = () => {
         `${p.name} ${p.specialty || ''} ${p.subCategory || ''} ${p.mainCategoryName || ''} ${p.area} ${p.address} ${p.description || ''} ${(
           p.tags || []
         ).join(' ')}`,
-      deferredQuery
+      debouncedQuery
     );
-  }, [places, selectedCategory, selectedArea, openNowOnly, qNorm, deferredQuery]);
+  }, [places, selectedCategory, selectedArea, openNowOnly, qNorm, debouncedQuery]);
 
   const matchedPlaces = useMemo(() => {
     const list = selectedPromoId
@@ -931,44 +938,68 @@ export const SearchPage: React.FC = () => {
     return filterByArabicQueryOrFallback(
       properties,
       (pr) => `${pr.title} ${pr.area} ${pr.address || ''} ${pr.description || ''}`,
-      deferredQuery
+      debouncedQuery
     );
-  }, [properties, selectedCategory, qNorm, deferredQuery]);
+  }, [properties, selectedCategory, qNorm, debouncedQuery]);
 
   const matchedOffers = useMemo(() => {
     if (selectedCategory !== 'all') return [];
     if (!qNorm) return [];
     return filterByArabicQueryOrFallback(
       offers.filter((o) => o.active),
-      (o) => `${o.title} ${o.placeName} ${o.subtitle || ''}`,
-      deferredQuery
+      (o) => `${o.title} ${o.placeName} ${o.subtitle || ''} ${(o.tags || []).join(' ')}`,
+      debouncedQuery
     );
-  }, [offers, selectedCategory, qNorm, deferredQuery]);
+  }, [offers, selectedCategory, qNorm, debouncedQuery]);
 
   const totalResults = matchedPlaces.length + matchedProperties.length + matchedOffers.length;
 
   useEffect(() => {
-    if (qNorm.length >= 2) {
+    const trimmedQuery = query.trim();
+    const trimmedDebounced = debouncedQuery.trim();
+    if (trimmedQuery !== trimmedDebounced) return;
+    const currentParam = (searchParams.get('q') || '').trim();
+    if (trimmedDebounced !== currentParam) {
+      const next = new URLSearchParams(searchParams);
+      if (trimmedDebounced) next.set('q', trimmedDebounced);
+      else next.delete('q');
+      setSearchParams(next, { replace: true });
+    }
+  }, [query, debouncedQuery, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (qNorm.length >= SEARCH_ANALYTICS_MIN_LENGTH && query.trim() === debouncedQuery.trim()) {
       const saveTimer = window.setTimeout(() => {
         setRecentSearches(saveRecentSearch(query.trim()));
       }, 1100);
       return () => window.clearTimeout(saveTimer);
     }
-  }, [qNorm, query]);
+  }, [qNorm, query, debouncedQuery]);
 
+  // Log `search` / `zero_search` ONLY after >= 1.5s of typing inactivity, >= 3 normalized chars,
+  // and at most once per unique term per browser session.
   useEffect(() => {
-    if (qNorm.length >= 2 && totalResults === 0 && loggedZero !== qNorm) {
-      const timer = window.setTimeout(() => {
-        setLoggedZero(qNorm);
+    const trimmed = query.trim();
+    if (!trimmed || trimmed !== debouncedQuery.trim()) return;
+    const norm = normalizeArabic(trimmed);
+    if (norm.length < SEARCH_ANALYTICS_MIN_LENGTH) return;
+
+    const eventType = totalResults === 0 ? 'zero_search' : 'search';
+    if (!shouldLogSearchAnalytics(trimmed, eventType)) return;
+
+    const timer = window.setTimeout(() => {
+      if (shouldLogSearchAnalytics(trimmed, eventType)) {
         void logAnalyticsEvent({
-          eventType: 'zero_search',
-          query: query.trim(),
-          resultCount: 0,
+          eventType,
+          query: trimmed,
+          categorySlug: selectedCategory !== 'all' ? selectedCategory : undefined,
+          resultCount: totalResults,
         });
-      }, 900);
-      return () => window.clearTimeout(timer);
-    }
-  }, [qNorm, totalResults, loggedZero, query, logAnalyticsEvent]);
+      }
+    }, SEARCH_ANALYTICS_IDLE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [query, debouncedQuery, totalResults, selectedCategory, logAnalyticsEvent]);
 
   return (
     <StackLayout title="البحث الموحد في أبوحمص" subtitle="بحث ذكي، الأقرب إليك، ومفتوح الآن" backTo="/home">
@@ -987,10 +1018,7 @@ export const SearchPage: React.FC = () => {
               type="search"
               autoFocus
               value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setSearchParams(e.target.value ? { q: e.target.value } : {}, { replace: true });
-              }}
+              onChange={(e) => setQuery(e.target.value)}
               placeholder="اكتب اسم طبيب، مطعم، صيدلية، قرية، أو خدمة (يدعم الهمزات تلقائياً)..."
               className="w-full min-h-[52px] pr-12 pl-12 rounded-2xl bg-white border border-[#d7dbd9] focus:border-[#0f5132] focus:outline-none text-sm shadow-civic-1"
             />

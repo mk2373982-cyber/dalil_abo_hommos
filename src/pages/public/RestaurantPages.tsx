@@ -23,6 +23,9 @@ import { db } from '../../firebase';
 import { useApp } from '../../context/AppContext';
 import { CivicImage, QRCodeCard, StackLayout } from '../../components/SharedUI';
 import { ListingSeo } from '../../components/ListingSeo';
+import { InfiniteScrollSentinel } from '../../components/InfiniteScrollSentinel';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { SEARCH_DEBOUNCE_MS } from '../../lib/searchAnalytics';
 import { AnimatePresence } from 'motion/react';
 import {
   AnimatedEmptyState,
@@ -43,17 +46,21 @@ import {
 } from '../../lib/categoryFilters';
 import { ABU_HOMS_AREAS } from '../../data/seedData';
 import { buildWhatsAppUrl, validateEgyptPhone } from '../../lib/formatters';
-import { matchesArabicQuery } from '../../lib/arabicSearch';
+import { filterByArabicQueryOrFallback } from '../../lib/arabicSearch';
 import { calculateDeliveryFee } from '../../lib/orderPricing';
 import { evaluateOpenStatus } from '../../lib/workingHours';
 import { readCitizenProfile } from '../../lib/citizenProfile';
 import { mapCitizenWriteErrorToArabic } from '../../lib/submissionRateLimit';
 import type { DeliveryCoords, RestaurantOrder } from '../../types';
 
+const RESTAURANTS_PAGE_SIZE = 18;
+
 export const RestaurantsListPage: React.FC = () => {
   const { categories, places, activePromoFilters } = useApp();
   const [search, setSearch] = useState('');
   const [selectedFilterId, setSelectedFilterId] = useState<string | null>(null);
+  const [shownCount, setShownCount] = useState(RESTAURANTS_PAGE_SIZE);
+  const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
 
   const restaurantsCategory = useMemo(
     () => categories.find((c) => c.slug === 'restaurants'),
@@ -80,13 +87,22 @@ export const RestaurantsListPage: React.FC = () => {
       effectiveFilters,
       activePromoFilters
     );
-    if (search.trim()) {
-      list = list.filter((r) =>
-        matchesArabicQuery(`${r.name} ${r.specialty || ''} ${r.subCategory || ''} ${r.area} ${r.address}`, search)
+    if (debouncedSearch.trim()) {
+      list = filterByArabicQueryOrFallback(
+        list,
+        (r) =>
+          `${r.name} ${r.specialty || ''} ${r.subCategory || ''} ${r.area} ${r.address} ${r.description || ''} ${(
+            r.tags || []
+          ).join(' ')}`,
+        debouncedSearch
       );
     }
     return sortPlacesByPromoPriority(list, activePromoFilters);
-  }, [baseRestaurants, selectedFilterId, effectiveFilters, search, activePromoFilters]);
+  }, [baseRestaurants, selectedFilterId, effectiveFilters, debouncedSearch, activePromoFilters]);
+
+  useEffect(() => {
+    setShownCount(RESTAURANTS_PAGE_SIZE);
+  }, [debouncedSearch, selectedFilterId]);
 
   return (
     <StackLayout
@@ -131,7 +147,7 @@ export const RestaurantsListPage: React.FC = () => {
           </AnimatedEmptyState>
         ) : (
         <AnimatedListContainer className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {restaurants.map((rest, idx) => {
+          {restaurants.slice(0, shownCount).map((rest, idx) => {
             const hasHoursInfo = Boolean(
               rest.hours?.trim() || rest.workingSchedule || rest.is24Hours
             );
@@ -237,6 +253,12 @@ export const RestaurantsListPage: React.FC = () => {
             );
           })}
         </AnimatedListContainer>
+        )}
+        {restaurants.length > 0 && (
+          <InfiniteScrollSentinel
+            onLoadMore={() => setShownCount((v) => Math.min(v + RESTAURANTS_PAGE_SIZE, restaurants.length))}
+            hasMore={shownCount < restaurants.length}
+          />
         )}
       </div>
     </StackLayout>

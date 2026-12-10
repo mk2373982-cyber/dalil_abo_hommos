@@ -2,13 +2,59 @@ import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
 import { AppProvider } from './context/AppContext';
-import { ErrorBoundary } from './components/ErrorBoundary';
+import { ErrorBoundary, RouteErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { ScrollProgressBar } from './components/MotionEffects';
 import { ToastContainer } from './components/SharedUI';
 
 // Core Public Pages (loaded immediately for instant /home & /search render)
 import { HomePage, SearchPage } from './pages/public/HomeAndSearchPages';
+
+const CHUNK_RETRY_STORAGE_KEY = 'abh_chunk_retry_once_v1';
+
+function lazyWithRetry<T extends React.ComponentType<Record<string, unknown>>>(
+  importer: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    try {
+      const mod = await importer();
+      try {
+        window.sessionStorage.removeItem(CHUNK_RETRY_STORAGE_KEY);
+      } catch {
+        // ignore restricted storage
+      }
+      return mod;
+    } catch (error) {
+      let alreadyRetried = false;
+      try {
+        alreadyRetried = window.sessionStorage.getItem(CHUNK_RETRY_STORAGE_KEY) === '1';
+      } catch {
+        // ignore
+      }
+      if (!alreadyRetried) {
+        try {
+          window.sessionStorage.setItem(CHUNK_RETRY_STORAGE_KEY, '1');
+        } catch {
+          // ignore
+        }
+        try {
+          if (typeof caches !== 'undefined') {
+            await caches.delete('static-resources-cache');
+          }
+          if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.update().catch(() => undefined)));
+          }
+        } catch {
+          // ignore
+        }
+        // Retry dynamic import once cleanly before bubbling to RouteErrorBoundary
+        return await importer();
+      }
+      throw error;
+    }
+  });
+}
 
 // Lazy-loaded Secondary Public Modules (code-split to minimize initial mobile data payload)
 const MedicalListPage = lazy(() =>
@@ -93,7 +139,7 @@ const FavoritesPage = lazy(() =>
 const TrackRequestPage = lazy(() =>
   import('./pages/public/OffersAndMorePages').then((m) => ({ default: m.TrackRequestPage }))
 );
-const SuggestPlacePage = lazy(() =>
+const SuggestPlacePage = lazyWithRetry(() =>
   import('./pages/public/OffersAndMorePages').then((m) => ({ default: m.SuggestPlacePage }))
 );
 const ReportPlacePage = lazy(() =>
@@ -250,7 +296,14 @@ export default function App() {
 
             {/* Dynamic General Service Categories & Place Details */}
             <Route path="/services/:categorySlug" element={<GenericServiceCategoryPage />} />
-            <Route path="/places/suggest" element={<SuggestPlacePage />} />
+            <Route
+              path="/places/suggest"
+              element={
+                <RouteErrorBoundary pageTitle="إضافة نشاط جديد للدليل">
+                  <SuggestPlacePage />
+                </RouteErrorBoundary>
+              }
+            />
             <Route path="/places/report/:placeId" element={<ReportPlacePage />} />
             <Route path="/places/:placeId" element={<PlaceDetailPage />} />
 

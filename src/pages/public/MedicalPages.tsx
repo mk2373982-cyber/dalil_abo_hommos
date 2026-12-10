@@ -27,6 +27,9 @@ import { useApp } from '../../context/AppContext';
 import { useClinicQueues } from '../../hooks/useClinicQueues';
 import { CivicImage, QRCodeCard, StackLayout } from '../../components/SharedUI';
 import { ListingSeo } from '../../components/ListingSeo';
+import { InfiniteScrollSentinel } from '../../components/InfiniteScrollSentinel';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { SEARCH_DEBOUNCE_MS } from '../../lib/searchAnalytics';
 import {
   AnimatedEmptyState,
   AnimatedFilterChip,
@@ -44,7 +47,7 @@ import {
   CategoryFilterChipsBar,
   getEffectiveCategoryFilters,
 } from '../../lib/categoryFilters';
-import { matchesArabicQuery } from '../../lib/arabicSearch';
+import { filterByArabicQueryOrFallback } from '../../lib/arabicSearch';
 import { evaluateOpenStatus, formatWeeklyScheduleSummary, getCairoDateString } from '../../lib/workingHours';
 import { readCitizenProfile } from '../../lib/citizenProfile';
 import {
@@ -57,11 +60,15 @@ import { buildWhatsAppUrl, validateEgyptPhone } from '../../lib/formatters';
 import { mapCitizenWriteErrorToArabic } from '../../lib/submissionRateLimit';
 import type { ClinicQueue, ClinicTicket } from '../../types';
 
+const MEDICAL_PAGE_SIZE = 18;
+
 export const MedicalListPage: React.FC = () => {
   const { categories, places, activePromoFilters, logAnalyticsEvent } = useApp();
   const clinicQueues = useClinicQueues();
   const [search, setSearch] = useState('');
   const [selectedFilterId, setSelectedFilterId] = useState<string | null>(null);
+  const [shownCount, setShownCount] = useState(MEDICAL_PAGE_SIZE);
+  const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
 
   const medicalCategory = useMemo(
     () => categories.find((c) => c.slug === 'medical'),
@@ -85,13 +92,22 @@ export const MedicalListPage: React.FC = () => {
       effectiveFilters,
       activePromoFilters
     );
-    if (search.trim()) {
-      list = list.filter((d) =>
-        matchesArabicQuery(`${d.name} ${d.specialty || ''} ${d.subCategory || ''} ${d.area} ${d.address}`, search)
+    if (debouncedSearch.trim()) {
+      list = filterByArabicQueryOrFallback(
+        list,
+        (d) =>
+          `${d.name} ${d.specialty || ''} ${d.subCategory || ''} ${d.area} ${d.address} ${d.description || ''} ${(
+            d.tags || []
+          ).join(' ')}`,
+        debouncedSearch
       );
     }
     return sortPlacesByPromoPriority(list, activePromoFilters);
-  }, [baseDoctors, selectedFilterId, effectiveFilters, search, activePromoFilters]);
+  }, [baseDoctors, selectedFilterId, effectiveFilters, debouncedSearch, activePromoFilters]);
+
+  useEffect(() => {
+    setShownCount(MEDICAL_PAGE_SIZE);
+  }, [debouncedSearch, selectedFilterId]);
 
   return (
     <StackLayout
@@ -155,7 +171,7 @@ export const MedicalListPage: React.FC = () => {
           </AnimatedEmptyState>
         ) : (
         <AnimatedListContainer className="space-y-3.5">
-          {doctors.map((doctor, idx) => {
+          {doctors.slice(0, shownCount).map((doctor, idx) => {
             const queue = clinicQueues.find((q) => q.doctorId === doctor.id);
             return (
               <AnimatedListItem key={doctor.id} index={idx}>
@@ -290,6 +306,12 @@ export const MedicalListPage: React.FC = () => {
             );
           })}
         </AnimatedListContainer>
+        )}
+        {doctors.length > 0 && (
+          <InfiniteScrollSentinel
+            onLoadMore={() => setShownCount((v) => Math.min(v + MEDICAL_PAGE_SIZE, doctors.length))}
+            hasMore={shownCount < doctors.length}
+          />
         )}
 
         {/* Doctor Join Promo */}

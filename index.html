@@ -59,6 +59,59 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        var RETRY_KEY = 'abh_boot_sw_recover_v1';
+        function recoverFromStaleCache() {
+          if (window.__abhAppMounted) return;
+          try {
+            if (window.sessionStorage && window.sessionStorage.getItem(RETRY_KEY) === '1') return;
+            if (window.sessionStorage) window.sessionStorage.setItem(RETRY_KEY, '1');
+          } catch (e) {}
+          var tasks = [];
+          try {
+            if ('caches' in window) {
+              tasks.push(
+                caches.keys().then(function (keys) {
+                  return Promise.all(
+                    keys.map(function (k) {
+                      return caches.delete(k);
+                    })
+                  );
+                })
+              );
+            }
+            if ('serviceWorker' in navigator) {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(
+                    regs.map(function (r) {
+                      return r.update().catch(function () {});
+                    })
+                  );
+                })
+              );
+            }
+          } catch (e) {}
+          Promise.all(tasks).finally(function () {
+            window.location.reload();
+          });
+        }
+        window.addEventListener(
+          'error',
+          function (ev) {
+            if (window.__abhAppMounted) return;
+            var target = ev && ev.target;
+            if (!target || (target.tagName !== 'SCRIPT' && target.tagName !== 'LINK')) return;
+            var url = target.src || target.href || '';
+            if (url.indexOf('/assets/') !== -1) {
+              recoverFromStaleCache();
+            }
+          },
+          true
+        );
+      })();
+    </script>
 
     <style>
       #app-splash {

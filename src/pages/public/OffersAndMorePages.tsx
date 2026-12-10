@@ -45,6 +45,9 @@ import { db } from '../../firebase';
 import { CivicImage, PublicRootLayout, StackLayout } from '../../components/SharedUI';
 import { ListingSeo } from '../../components/ListingSeo';
 import { PWAInstallButton } from '../../components/PWAInstallButton';
+import { InfiniteScrollSentinel } from '../../components/InfiniteScrollSentinel';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { SEARCH_DEBOUNCE_MS } from '../../lib/searchAnalytics';
 import {
   AnimatedEmptyState,
   AnimatedListContainer,
@@ -52,7 +55,7 @@ import {
   FadeInUp,
 } from '../../components/MotionEffects';
 import { ABU_HOMS_AREAS } from '../../data/seedData';
-import { normalizeArabic } from '../../lib/arabicSearch';
+import { filterByArabicQueryOrFallback } from '../../lib/arabicSearch';
 import { readActivityHistory, readCitizenProfile } from '../../lib/citizenProfile';
 import {
   buildWhatsAppUrl,
@@ -235,12 +238,16 @@ function parseGoogleMapsInput(raw: string): {
 // ============================================================================
 // 1. OffersListPage (/offers)
 // ============================================================================
+const OFFERS_PAGE_SIZE = 18;
+
 export const OffersListPage: React.FC = () => {
   const { offers, places, categories, activePromoFilters, settings, showToast } = useApp();
 
   const [search, setSearch] = useState('');
   const [selectedFilterId, setSelectedFilterId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [shownCount, setShownCount] = useState(OFFERS_PAGE_SIZE);
+  const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
 
   const activeOffers = useMemo(
     () => offers.filter((o) => !isOfferExpired(o)),
@@ -261,14 +268,13 @@ export const OffersListPage: React.FC = () => {
       categories,
       activePromoFilters
     );
-    const qNorm = normalizeArabic(search);
-    const matched = qNorm
-      ? afterFilter.filter((offer) => {
-          const haystack = normalizeArabic(
-            `${offer.title} ${offer.subtitle || ''} ${offer.placeName} ${offer.couponCode} ${(offer.tags || []).join(' ')}`
-          );
-          return haystack.includes(qNorm);
-        })
+    const matched = debouncedSearch.trim()
+      ? filterByArabicQueryOrFallback(
+          afterFilter,
+          (offer) =>
+            `${offer.title} ${offer.subtitle || ''} ${offer.placeName} ${offer.couponCode} ${(offer.tags || []).join(' ')}`,
+          debouncedSearch
+        )
       : afterFilter;
 
     return [...matched].sort((a, b) => {
@@ -280,7 +286,11 @@ export const OffersListPage: React.FC = () => {
       if (scoreDiff !== 0) return scoreDiff;
       return (b.discountPercent || 0) - (a.discountPercent || 0);
     });
-  }, [activeOffers, selectedFilterId, effectiveOfferFilters, places, categories, activePromoFilters, search]);
+  }, [activeOffers, selectedFilterId, effectiveOfferFilters, places, categories, activePromoFilters, debouncedSearch]);
+
+  useEffect(() => {
+    setShownCount(OFFERS_PAGE_SIZE);
+  }, [debouncedSearch, selectedFilterId]);
 
   const handleCopyCoupon = async (e: React.MouseEvent, id: string, code: string) => {
     e.preventDefault();
@@ -393,7 +403,7 @@ export const OffersListPage: React.FC = () => {
           </AnimatedEmptyState>
         ) : (
           <AnimatedListContainer className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredOffers.map((offer, idx) => {
+            {filteredOffers.slice(0, shownCount).map((offer, idx) => {
               const isVipOffer = matchesOfferFixedVip(offer, places, activePromoFilters);
               const isFeaturedOffer = matchesOfferFixedFeatured(offer, places, activePromoFilters);
               return (
@@ -461,6 +471,12 @@ export const OffersListPage: React.FC = () => {
               );
             })}
           </AnimatedListContainer>
+        )}
+        {filteredOffers.length > 0 && (
+          <InfiniteScrollSentinel
+            onLoadMore={() => setShownCount((v) => Math.min(v + OFFERS_PAGE_SIZE, filteredOffers.length))}
+            hasMore={shownCount < filteredOffers.length}
+          />
         )}
       </div>
     </PublicRootLayout>
@@ -1494,28 +1510,39 @@ export const SuggestPlacePage: React.FC = () => {
     'أضف عيادتك أو مطعمك أو محلك أو حرفتك مجاناً في دليل أبوحمص مع صورة واضحة ومواعيد العمل.'
   );
 
+  const safeCategories = useMemo(
+    () =>
+      Array.isArray(activeCategories)
+        ? activeCategories.filter((c): c is NonNullable<typeof c> => Boolean(c && typeof c.slug === 'string' && c.slug.trim().length > 0))
+        : [],
+    [activeCategories]
+  );
+
   const areasList = useMemo(
-    () => (settings.areas && settings.areas.length > 0 ? settings.areas : ABU_HOMS_AREAS),
-    [settings.areas]
+    () =>
+      Array.isArray(settings?.areas) && settings.areas.length > 0
+        ? settings.areas.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+        : ABU_HOMS_AREAS,
+    [settings?.areas]
   );
 
   const savedProfile = useMemo(() => readCitizenProfile(), []);
 
   const resolvedParamCategory = useMemo(() => {
-    const paramCat = searchParams.get('category')?.trim().toLowerCase();
+    const paramCat = (searchParams.get('category') || '').trim().toLowerCase();
     if (paramCat) {
-      const matched = activeCategories.find(
+      const matched = safeCategories.find(
         (c) =>
-          c.slug.toLowerCase() === paramCat ||
-          c.id.toLowerCase() === paramCat ||
-          c.templateType.toLowerCase() === paramCat
+          (c.slug || '').toLowerCase() === paramCat ||
+          (c.id || '').toLowerCase() === paramCat ||
+          (c.templateType || '').toLowerCase() === paramCat
       );
-      if (matched) return matched.slug;
+      if (matched?.slug) return matched.slug;
       return paramCat;
     }
     if (searchParams.get('type') === 'hero') return 'heroes';
-    return activeCategories[0]?.slug || 'pharmacies';
-  }, [searchParams, activeCategories]);
+    return safeCategories[0]?.slug || 'pharmacies';
+  }, [searchParams, safeCategories]);
 
   const [name, setName] = useState('');
   const [categorySlug, setCategorySlug] = useState(resolvedParamCategory);
@@ -1524,12 +1551,12 @@ export const SuggestPlacePage: React.FC = () => {
   // مزامنة القسم تلقائياً عند وجود معامل ?category=... أو تحديث القائمة من Firestore
   useEffect(() => {
     const hasExplicitParam = Boolean(searchParams.get('category') || searchParams.get('type'));
-    if (hasExplicitParam || !userTouchedCategoryRef.current) {
+    if ((hasExplicitParam || !userTouchedCategoryRef.current) && resolvedParamCategory) {
       setCategorySlug(resolvedParamCategory);
     }
   }, [resolvedParamCategory, searchParams]);
 
-  const [area, setArea] = useState(savedProfile.area || '');
+  const [area, setArea] = useState(savedProfile?.area || '');
   const [address, setAddress] = useState('');
   const [mapsUrl, setMapsUrl] = useState('');
   const [phone, setPhone] = useState('');
@@ -1543,24 +1570,24 @@ export const SuggestPlacePage: React.FC = () => {
   const [deliveryFee, setDeliveryFee] = useState('');
   const [menuText, setMenuText] = useState('');
 
-  // رفع الصور (ضغط تلقائي WebP + رفع مباشر على Cloudinary)
+  // رفع الصور (ضغط تلقائي + رفع مباشر)
   const [imageUrl, setImageUrl] = useState('');
   const [uploadingMainImage, setUploadingMainImage] = useState(false);
   const [menuImageUrl, setMenuImageUrl] = useState('');
   const [uploadingMenuImage, setUploadingMenuImage] = useState(false);
 
-  const [submitterName, setSubmitterName] = useState(savedProfile.name || '');
-  const [submitterPhone, setSubmitterPhone] = useState(savedProfile.phone || '');
+  const [submitterName, setSubmitterName] = useState(savedProfile?.name || '');
+  const [submitterPhone, setSubmitterPhone] = useState(savedProfile?.phone || '');
   const [honeypotWebsite, setHoneypotWebsite] = useState('');
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const selectedCategoryObj = useMemo(
-    () => activeCategories.find((c) => c.slug === categorySlug),
-    [activeCategories, categorySlug]
+    () => safeCategories.find((c) => c.slug === categorySlug),
+    [safeCategories, categorySlug]
   );
 
-  const normalizedSlug = categorySlug.toLowerCase();
+  const normalizedSlug = (categorySlug || '').toLowerCase();
   const isRestaurant =
     selectedCategoryObj?.templateType === 'restaurants' ||
     normalizedSlug === 'restaurants' ||
@@ -1848,12 +1875,12 @@ export const SuggestPlacePage: React.FC = () => {
                   }}
                   className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
                 >
-                  {activeCategories.map((c) => (
-                    <option key={c.id} value={c.slug}>
-                      {c.name}
+                  {safeCategories.map((c) => (
+                    <option key={c.id || c.slug} value={c.slug}>
+                      {c.name || c.slug}
                     </option>
                   ))}
-                  {!activeCategories.some((c) => c.slug === categorySlug) && categorySlug && (
+                  {!safeCategories.some((c) => c.slug === categorySlug) && categorySlug && (
                     <option value={categorySlug}>{categorySlug}</option>
                   )}
                 </select>

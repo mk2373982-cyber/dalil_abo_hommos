@@ -28,11 +28,11 @@ export interface OfflineCatalogSnapshot {
 const OFFLINE_CATALOG_STORAGE_KEY = 'abh_offline_catalog_v1';
 
 /**
- * TTL for the cache-first public catalog snapshot. While `cachedAt` is fresh, app
- * load hydrates entirely from the cache and skips the network `getDocs` calls,
- * keeping Firestore read consumption well within free-tier limits.
+ * TTL for the cache-first public catalog snapshot (30 minutes). While `cachedAt` is
+ * fresh, app load hydrates entirely from the cache and skips network `getDocs` calls,
+ * keeping Firestore read consumption minimal while smart mutations update it immediately.
  */
-export const CATALOG_CACHE_TTL_MS = 7_200_000; // 2 hours
+export const CATALOG_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
 /** Throttle: skip redundant writes when content is unchanged or written very recently. */
 const OFFLINE_WRITE_THROTTLE_MS = 60_000;
@@ -43,6 +43,20 @@ const OFFLINE_QUOTA_COOLDOWN_MS = 120_000;
 let lastSerializedContent = '';
 let lastWriteEpoch = 0;
 let quotaCooldownUntil = 0;
+
+/**
+ * Clears the cached catalog snapshot (e.g. for forced manual re-sync).
+ */
+export function invalidateOfflineCatalog(storage?: Pick<Storage, 'removeItem'>): void {
+  lastSerializedContent = '';
+  lastWriteEpoch = 0;
+  try {
+    const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+    store?.removeItem(OFFLINE_CATALOG_STORAGE_KEY);
+  } catch {
+    // ignore private-mode or restricted storage errors
+  }
+}
 
 /**
  * Returns true when the cached catalog snapshot is still within the TTL window,

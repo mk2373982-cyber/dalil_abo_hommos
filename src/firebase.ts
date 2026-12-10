@@ -117,13 +117,25 @@ export async function ensureAnonymousSession(): Promise<User> {
     return auth.currentUser;
   }
   if (!pendingAnonymousSignIn) {
-    pendingAnonymousSignIn = signInAnonymously(auth)
-      .then((cred) => cred.user)
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        const timeoutErr = new Error('Anonymous sign-in timed out') as Error & { code?: string };
+        timeoutErr.code = 'auth/network-request-failed';
+        reject(timeoutErr);
+      }, 20_000);
+    });
+
+    pendingAnonymousSignIn = Promise.race([
+      signInAnonymously(auth).then((cred) => cred.user),
+      timeoutPromise,
+    ])
       .catch((error: unknown) => {
         console.error('[Auth] Anonymous sign-in failed:', error);
         throw error;
       })
       .finally(() => {
+        if (timeoutId !== undefined) clearTimeout(timeoutId);
         pendingAnonymousSignIn = null;
       });
   }

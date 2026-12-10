@@ -9,10 +9,24 @@ const TOKEN_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
  */
 export function generateSecureToken(prefix: string, length = 20): string {
   const bytes = new Uint8Array(length);
-  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
-    globalThis.crypto.getRandomValues(bytes);
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    cryptoObj.getRandomValues(bytes);
+  } else if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    const uuidHex = (cryptoObj.randomUUID() + cryptoObj.randomUUID()).replace(/-/g, '');
+    for (let i = 0; i < length; i++) {
+      const hexPair = uuidHex.slice((i * 2) % (uuidHex.length - 1), ((i * 2) % (uuidHex.length - 1)) + 2);
+      bytes[i] = parseInt(hexPair, 16) || ((Date.now() + i * 31) & 0xff);
+    }
   } else {
-    throw new Error('Secure random generator is unavailable in this environment');
+    // Non-crypto fallback for legacy mobile WebViews or plain HTTP local links
+    let seed = Date.now() ^ (typeof performance !== 'undefined' ? Math.floor(performance.now() * 1000) : 0);
+    for (let i = 0; i < length; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const rand = Math.floor(Math.random() * 256);
+      bytes[i] = ((seed >>> 16) ^ rand ^ (i * 17)) & 0xff;
+    }
   }
 
   let body = '';

@@ -30,7 +30,12 @@ import {
 import { generateSecureToken, validateEgyptPhone, validateImageUrl } from '../lib/formatters';
 import { buildPlaceMenuPriceMap, computeAuthoritativeOrder } from '../lib/orderPricing';
 import { getCairoDateString } from '../lib/workingHours';
-import { isOfflineCatalogFresh, readOfflineCatalog, writeOfflineCatalog } from '../lib/offlineCache';
+import { invalidateOfflineCatalog, isOfflineCatalogFresh, readOfflineCatalog, writeOfflineCatalog } from '../lib/offlineCache';
+import {
+  hasLoggedAnalyticsInSession,
+  markAnalyticsLoggedInSession,
+  shouldLogSearchAnalytics,
+} from '../lib/searchAnalytics';
 import { appendActivityHistory, saveCitizenProfile } from '../lib/citizenProfile';
 import {
   checkSubmissionRateLimit,
@@ -673,8 +678,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       emergencyContacts.sort((a, b) => a.priority - b.priority);
       setCloudEmergency(emergencyContacts);
 
-      if (settingsSnap.exists()) {
-        setCloudSettings(settingsSnap.data() as PublicSettings);
+      const nextSettings = settingsSnap.exists()
+        ? (settingsSnap.data() as PublicSettings)
+        : undefined;
+      if (nextSettings) {
+        setCloudSettings(nextSettings);
       }
 
       writeOfflineCatalog({
@@ -686,22 +694,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         offers: offersSnap.docs.map((d) => ({ ...(d.data() as Offer), id: d.id })),
         campaigns,
         emergencyContacts,
+        ...(nextSettings ? { settings: nextSettings } : {}),
       });
     } catch (error) {
-      // Non-blocking: keep the hydrated cache (or seed fallback) visible.
-      handleFirestoreError(error, OperationType.GET, 'catalog load');
+      // Non-blocking: keep the hydrated cache (or seed fallback) visible without throwing an unhandled rejection on mobile.
+      logFirestoreListenerError(error, OperationType.GET, 'catalog load');
     }
   }, []);
 
-  // Skip the network entirely while the TTL cache is still fresh.
+  // Skip the network entirely while the 30-min TTL cache is still fresh.
   useEffect(() => {
     if (catalogCacheFresh) return;
     void loadCatalogFromFirestore();
   }, [catalogCacheFresh, loadCatalogFromFirestore]);
 
-  // Manual refresh after admin/partner save/delete actions so editors see their
-  // updates immediately instead of waiting for the TTL to expire.
+  // Explicit full refresh (used for bulk CSV import / seed / manual sync) invalidates
+  // the local cache timestamp and pulls fresh catalog data once.
   const refreshCatalog = useCallback(() => {
+    invalidateOfflineCatalog();
     void loadCatalogFromFirestore();
   }, [loadCatalogFromFirestore]);
 
@@ -1248,7 +1258,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return 0;
     }
     try {
-      const snap = await getDocs(collection(db, 'places'));
+      const snap = await getDocs(
+        query(collection(db, 'places'), limit(PUBLIC_CATALOG_LIMITS.places))
+      );
       const batch = writeBatch(db);
       const now = new Date().toISOString();
       const todayCairo = getCairoDateString();
@@ -1332,15 +1344,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return mergeDynamicCategoriesFromPlaces(base, places, seedRealEstate);
   }, [cloudCategories, isCloudSeeded, places]);
   const activeCategories = useMemo(
-    () => categories.filter((c) => c.active).sort((a, b) => a.order - b.order),
+    () =>
+      categories
+        .filter((c) => Boolean(c && c.active !== false && c.slug))
+        .sort((a, b) => (a.order ?? 99) - (b.order ?? 99)),
     [categories]
   );
   const promoFilters = useMemo(
-    () => (cloudPromoFilters !== null && (cloudPromoFilters.length > 0 || isCloudSeeded) ? cloudPromoFilters : SEED_PROMO_FILTERS),
+    () =>
+      (cloudPromoFilters !== null && (cloudPromoFilters.length > 0 || isCloudSeeded)
+        ? cloudPromoFilters
+        : SEED_PROMO_FILTERS
+      ).filter((f): f is PromoFilter => Boolean(f && typeof f === 'object' && f.id)),
     [cloudPromoFilters, isCloudSeeded]
   );
   const activePromoFilters = useMemo(
-    () => promoFilters.filter((f) => f.active).sort((a, b) => a.order - b.order),
+    () =>
+      promoFilters
+        .filter((f) => f && f.active !== false)
+        .sort((a, b) => (a.order ?? 99) - (b.order ?? 99)),
     [promoFilters]
   );
   const properties = useMemo(
@@ -1363,7 +1385,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     () => (cloudEmergency !== null && (cloudEmergency.length > 0 || isCloudSeeded) ? cloudEmergency : SEED_EMERGENCY),
     [cloudEmergency, isCloudSeeded]
   );
-  const settings = useMemo(() => cloudSettings || SEED_SETTINGS, [cloudSettings]);
+  const settings = useMemo(
+    () => ({
+      ...SEED_SETTINGS,
+      ...(cloudSettings || {}),
+      areas:
+        Array.isArray(cloudSettings?.areas) && cloudSettings.areas.length > 0
+          ? cloudSettings.areas.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+          : SEED_SETTINGS.areas,
+    }),
+    [cloudSettings]
+  );
 
   // Auth helpers with real error reporting
   const signInAdmin = useCallback(async () => {
@@ -1466,7 +1498,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (placeId: string) => {
       setFavorites((prev) => {
         const next = prev.includes(placeId) ? prev.filter((id) => id !== placeId) : [...prev, placeId];
-        localStorage.setItem('abh_favorites', JSON.stringify(next));
+        try {
+          localStorage.setItem('abh_favorites', JSON.stringify(next));
+        } catch {
+          // ignore storage restrictions / quota errors in mobile WebViews
+        }
         showToast(prev.includes(placeId) ? 'تمت الإزالة من المحفوظات' : 'تم الحفظ في المفضلة على جهازك', 'info');
         return next;
       });
@@ -1486,7 +1522,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             )
           : [...baseItems.slice(0, 14), { ...item, quantity: 1 }];
         const next = { restaurantId, items: nextItems };
-        localStorage.setItem('abh_cart', JSON.stringify(next));
+        try {
+          localStorage.setItem('abh_cart', JSON.stringify(next));
+        } catch {
+          // ignore storage restrictions / quota errors
+        }
         return next;
       });
       showToast(`تمت إضافة «${item.name}» للسلة`, 'success');
@@ -1500,7 +1540,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .map((i) => (i.menuItemId === menuItemId ? { ...i, quantity: Math.min(20, i.quantity + delta) } : i))
         .filter((i) => i.quantity > 0);
       const next = { restaurantId: nextItems.length ? prev.restaurantId : null, items: nextItems };
-      localStorage.setItem('abh_cart', JSON.stringify(next));
+      try {
+        localStorage.setItem('abh_cart', JSON.stringify(next));
+      } catch {
+        // ignore storage restrictions / quota errors
+      }
       return next;
     });
   }, []);
@@ -1508,18 +1552,57 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const clearCart = useCallback(() => {
     const empty = { restaurantId: null, items: [] };
     setCart(empty);
-    localStorage.setItem('abh_cart', JSON.stringify(empty));
+    try {
+      localStorage.setItem('abh_cart', JSON.stringify(empty));
+    } catch {
+      // ignore storage restrictions / quota errors
+    }
   }, []);
 
   // --- Citizen Live Firestore Writes ---
 
-  // Analytics events are intentionally NOT written from the client anymore: each
-  // search/interaction would consume a Firestore write against the Spark free-tier
-  // limits. The function is kept on the context as a safe no-op so all callers
-  // (search logging, call/whatsapp click tracking) keep working, and the admin
-  // analytics view simply shows an empty (or server-seeded) dataset gracefully.
-  const logAnalyticsEvent = useCallback(async (_event: Omit<AnalyticsEvent, 'createdAt'>) => {
-    // No-op: client-side analytics writes are disabled to conserve Firestore quota.
+  // Session-deduplicated analytics writer:
+  // - `search` / `zero_search`: only written after caller idle (>= 1.5s), >= 3 chars,
+  //   once per unique normalized query per browser session, and capped per session.
+  // - `call_click` / `whatsapp_click`: deduplicated per (eventType, targetId) per session.
+  const logAnalyticsEvent = useCallback(async (event: Omit<AnalyticsEvent, 'createdAt'>) => {
+    try {
+      if (event.eventType === 'search' || event.eventType === 'zero_search') {
+        const q = (event.query || '').trim();
+        if (!shouldLogSearchAnalytics(q, event.eventType)) {
+          return;
+        }
+        markAnalyticsLoggedInSession(event.eventType, q);
+      } else if (event.eventType === 'call_click' || event.eventType === 'whatsapp_click') {
+        const targetKey = (event.targetId || event.targetName || '').trim();
+        if (!targetKey || hasLoggedAnalyticsInSession(event.eventType, targetKey)) {
+          return;
+        }
+        markAnalyticsLoggedInSession(event.eventType, targetKey);
+      } else {
+        return;
+      }
+
+      if (!auth.currentUser) {
+        await ensureAnonymousSession();
+      }
+      const eventId = generateSafeId('EVT');
+      const payload = stripUndefined({
+        eventType: event.eventType,
+        query: event.query?.trim().slice(0, 120),
+        targetId: event.targetId?.trim().slice(0, 100),
+        targetName: event.targetName?.trim().slice(0, 160),
+        categorySlug: event.categorySlug?.trim().slice(0, 80),
+        resultCount:
+          typeof event.resultCount === 'number' && Number.isFinite(event.resultCount)
+            ? Math.max(0, Math.min(10000, Math.round(event.resultCount)))
+            : undefined,
+        createdAt: new Date().toISOString().slice(0, 40),
+      });
+      await setDoc(doc(db, 'analytics_events', eventId), payload);
+    } catch {
+      // Non-blocking: analytics writes must never disturb search or browsing on mobile.
+    }
   }, []);
 
   // Atomic Clinic Booking: enforces open clinic policy, Cairo day session partitioning, & coupled queue/ticket write
@@ -2327,7 +2410,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [isAdminWriter, claimDeliveryRide, showToast]
   );
 
-  // Dynamic Categories CRUD + Reorder
+  // Dynamic Categories CRUD + Reorder (smart local cache update — 0 extra catalog reads)
   const saveCategory = useCallback(
     async (category: Category) => {
       const payload: Category = {
@@ -2336,26 +2419,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
       try {
         await setDoc(doc(db, 'categories', category.id), stripUndefined(payload as unknown as Record<string, unknown>));
-        refreshCatalog();
+        setCloudCategories((prev) => {
+          const base = prev ?? [];
+          const next = [...base.filter((c) => c.id !== payload.id), payload].sort(
+            (a, b) => (a.order ?? 99) - (b.order ?? 99)
+          );
+          writeOfflineCatalog({ categories: next });
+          return next;
+        });
         showToast(`تم حفظ قسم «${category.name}» ومزامنته فوراً`, 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, `categories/${category.id}`);
       }
     },
-    [refreshCatalog, showToast]
+    [showToast]
   );
 
   const deleteCategory = useCallback(
     async (categoryId: string) => {
       try {
         await deleteDoc(doc(db, 'categories', categoryId));
-        refreshCatalog();
+        setCloudCategories((prev) => {
+          if (!prev) return prev;
+          const next = prev.filter((c) => c.id !== categoryId);
+          writeOfflineCatalog({ categories: next });
+          return next;
+        });
         showToast('تم حذف القسم نهائياً من قاعدة البيانات', 'info');
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `categories/${categoryId}`);
       }
     },
-    [refreshCatalog, showToast]
+    [showToast]
   );
 
   const reorderCategories = useCallback(
@@ -2363,6 +2458,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const batch = writeBatch(db);
         const now = new Date().toISOString();
+        const orderMap = new Map(orderedIds.map((id, idx) => [id, idx + 1]));
         orderedIds.forEach((id, index) => {
           const cat = categories.find((c) => c.id === id);
           if (cat) {
@@ -2370,16 +2466,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         });
         await batch.commit();
-        refreshCatalog();
+        setCloudCategories((prev) => {
+          const base = prev ?? categories;
+          const next = base
+            .map((c) => (orderMap.has(c.id) ? { ...c, order: orderMap.get(c.id)!, updatedAt: now } : c))
+            .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+          writeOfflineCatalog({ categories: next });
+          return next;
+        });
         showToast('تم تحديث ترتيب الأقسام في الرئيسية فوراً', 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, 'categories/reorder');
       }
     },
-    [categories, refreshCatalog, showToast]
+    [categories, showToast]
   );
 
-  // Dynamic Promotional Filters & Badges CRUD
+  // Dynamic Promotional Filters & Badges CRUD (smart local cache update)
   const savePromoFilter = useCallback(
     async (filter: PromoFilter) => {
       const payload: PromoFilter = {
@@ -2391,13 +2494,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           doc(db, 'promo_filters', filter.id),
           stripUndefined(payload as unknown as Record<string, unknown>)
         );
-        refreshCatalog();
+        setCloudPromoFilters((prev) => {
+          const base = prev ?? [];
+          const next = [...base.filter((f) => f.id !== payload.id), payload].sort(
+            (a, b) => (a.order ?? 99) - (b.order ?? 99)
+          );
+          writeOfflineCatalog({ promoFilters: next });
+          return next;
+        });
         showToast(`تم حفظ فلتر التمييز «${filter.name}» ومزامنته فوراً`, 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, `promo_filters/${filter.id}`);
       }
     },
-    [refreshCatalog, showToast]
+    [showToast]
   );
 
   const deletePromoFilter = useCallback(
@@ -2407,6 +2517,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const now = new Date().toISOString();
         batch.delete(doc(db, 'promo_filters', filterId));
 
+        const updatedIds = new Map<string, Place>();
         places.forEach((p) => {
           const hasTag = Array.isArray(p.filterTags) && p.filterTags.includes(filterId);
           const hasExp = Boolean(p.filterExpirations && filterId in p.filterExpirations);
@@ -2420,17 +2531,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             filterExpirations: Object.keys(nextExpirations).length > 0 ? nextExpirations : undefined,
             updatedAt: now,
           };
+          updatedIds.set(p.id, cleaned);
           batch.set(doc(db, 'places', p.id), stripUndefined(cleaned as unknown as Record<string, unknown>));
         });
 
         await batch.commit();
-        refreshCatalog();
+        setCloudPromoFilters((prev) => {
+          if (!prev) return prev;
+          const next = prev.filter((f) => f.id !== filterId);
+          writeOfflineCatalog({ promoFilters: next });
+          return next;
+        });
+        if (updatedIds.size > 0) {
+          setCloudPlaces((prev) => {
+            if (!prev) return prev;
+            const next = prev.map((p) => updatedIds.get(p.id) ?? p);
+            writeOfflineCatalog({ places: next });
+            return next;
+          });
+        }
         showToast('تم حذف فلتر التمييز وتنظيف ارتباطاته نهائياً', 'info');
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `promo_filters/${filterId}`);
       }
     },
-    [places, refreshCatalog, showToast]
+    [places, showToast]
   );
 
   const reorderPromoFilters = useCallback(
@@ -2438,6 +2563,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const batch = writeBatch(db);
         const now = new Date().toISOString();
+        const orderMap = new Map(orderedIds.map((id, idx) => [id, idx + 1]));
         orderedIds.forEach((id, index) => {
           const pf = promoFilters.find((f) => f.id === id);
           if (pf) {
@@ -2445,13 +2571,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         });
         await batch.commit();
-        refreshCatalog();
+        setCloudPromoFilters((prev) => {
+          const base = prev ?? promoFilters;
+          const next = base
+            .map((f) => (orderMap.has(f.id) ? { ...f, order: orderMap.get(f.id)!, updatedAt: now } : f))
+            .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+          writeOfflineCatalog({ promoFilters: next });
+          return next;
+        });
         showToast('تم تحديث ترتيب فلاتر التمييز فوراً', 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, 'promo_filters/reorder');
       }
     },
-    [promoFilters, refreshCatalog, showToast]
+    [promoFilters, showToast]
   );
 
   const togglePlacePromoFilter = useCallback(
@@ -2478,7 +2611,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
       try {
         await setDoc(doc(db, 'places', placeId), stripUndefined(updated as unknown as Record<string, unknown>));
-        refreshCatalog();
+        setCloudPlaces((prev) => {
+          const base = prev ?? places;
+          const next = base.map((p) => (p.id === placeId ? updated : p));
+          writeOfflineCatalog({ places: next });
+          return next;
+        });
         showToast(
           exists ? `تمت إزالة «${target.name}» من الفلتر` : `تم تسكين «${target.name}» داخل الفلتر بنجاح`,
           exists ? 'info' : 'success'
@@ -2487,7 +2625,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         handleFirestoreError(error, OperationType.UPDATE, `places/${placeId}`);
       }
     },
-    [places, refreshCatalog, showToast]
+    [places, showToast]
   );
 
   const setPlaceFilterExpiry = useCallback(
@@ -2507,16 +2645,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
       try {
         await setDoc(doc(db, 'places', placeId), stripUndefined(updated as unknown as Record<string, unknown>));
-        refreshCatalog();
+        setCloudPlaces((prev) => {
+          const base = prev ?? places;
+          const next = base.map((p) => (p.id === placeId ? updated : p));
+          writeOfflineCatalog({ places: next });
+          return next;
+        });
         showToast('تم تحديث تاريخ انتهاء اشتراك الشارة', 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `places/${placeId}`);
       }
     },
-    [places, refreshCatalog, showToast]
+    [places, showToast]
   );
 
-  // Save Place: automatically updates menuPriceMap & initializes empty clinic_queues for new medical clinics
+  // Save Place: automatically updates menuPriceMap, initializes clinic_queues, & updates local cache cleanly
   const savePlace = useCallback(
     async (place: Place) => {
       const now = new Date().toISOString();
@@ -2552,13 +2695,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
 
-        refreshCatalog();
+        setCloudPlaces((prev) => {
+          const base = prev ?? [];
+          const exists = base.some((p) => p.id === payload.id);
+          const next = exists
+            ? base.map((p) => (p.id === payload.id ? payload : p))
+            : [payload, ...base];
+          writeOfflineCatalog({ places: next });
+          return next;
+        });
         showToast(`تم حفظ «${place.name}» ونشره في الدليل`, 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, `places/${place.id}`);
       }
     },
-    [refreshCatalog, showToast]
+    [showToast]
   );
 
   // Chunked batch import for unified CSV uploads (categories + places + medical queues)
@@ -2605,7 +2756,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const hasMedicalPlaces = importedPlaces.some((p) => p.categorySlug === 'medical');
       if (hasMedicalPlaces) {
         try {
-          const existingQueuesSnap = await getDocs(collection(db, 'clinic_queues'));
+          const existingQueuesSnap = await getDocs(
+            query(collection(db, 'clinic_queues'), limit(500))
+          );
           existingQueuesSnap.forEach((d) => existingQueueIds.add(d.id));
         } catch {
           // If read fails, continue without overwriting existing queues unnecessarily
@@ -2691,13 +2844,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (placeId: string) => {
       try {
         await deleteDoc(doc(db, 'places', placeId));
-        refreshCatalog();
+        setCloudPlaces((prev) => {
+          if (!prev) return prev;
+          const next = prev.filter((p) => p.id !== placeId);
+          writeOfflineCatalog({ places: next });
+          return next;
+        });
         showToast('تم حذف المكان من الدليل', 'info');
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `places/${placeId}`);
       }
     },
-    [refreshCatalog, showToast]
+    [showToast]
   );
 
   const saveProperty = useCallback(
@@ -2705,52 +2863,76 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const payload: Property = { ...property, createdAt: property.createdAt || new Date().toISOString() };
       try {
         await setDoc(doc(db, 'properties', property.id), stripUndefined(payload as unknown as Record<string, unknown>));
-        refreshCatalog();
+        setCloudProperties((prev) => {
+          const base = prev ?? [];
+          const exists = base.some((p) => p.id === payload.id);
+          const next = exists ? base.map((p) => (p.id === payload.id ? payload : p)) : [payload, ...base];
+          writeOfflineCatalog({ properties: next });
+          return next;
+        });
         showToast('تم حفظ إعلان العقار بنجاح', 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, `properties/${property.id}`);
       }
     },
-    [refreshCatalog, showToast]
+    [showToast]
   );
 
   const deleteProperty = useCallback(
     async (propertyId: string) => {
       try {
         await deleteDoc(doc(db, 'properties', propertyId));
-        refreshCatalog();
+        setCloudProperties((prev) => {
+          if (!prev) return prev;
+          const next = prev.filter((p) => p.id !== propertyId);
+          writeOfflineCatalog({ properties: next });
+          return next;
+        });
         showToast('تم حذف إعلان العقار', 'info');
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `properties/${propertyId}`);
       }
     },
-    [refreshCatalog, showToast]
+    [showToast]
   );
 
   const saveOffer = useCallback(
     async (offer: Offer) => {
       try {
         await setDoc(doc(db, 'offers', offer.id), stripUndefined(offer as unknown as Record<string, unknown>));
-        refreshCatalog();
+        setCloudOffers((prev) => {
+          const base = prev ?? [];
+          const exists = base.some((o) => o.id === offer.id);
+          const next = exists ? base.map((o) => (o.id === offer.id ? offer : o)) : [offer, ...base];
+          writeOfflineCatalog({ offers: next });
+          return next;
+        });
         showToast(`تم حفظ التخفيض «${offer.title}»`, 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, `offers/${offer.id}`);
       }
     },
-    [refreshCatalog, showToast]
+    [showToast]
   );
 
   const saveCampaign = useCallback(
     async (campaign: Campaign) => {
       try {
         await setDoc(doc(db, 'campaigns', campaign.id), stripUndefined(campaign as unknown as Record<string, unknown>));
-        refreshCatalog();
+        setCloudCampaigns((prev) => {
+          const base = prev ?? [];
+          const next = [...base.filter((c) => c.id !== campaign.id), campaign].sort(
+            (a, b) => a.slotNumber - b.slotNumber
+          );
+          writeOfflineCatalog({ campaigns: next });
+          return next;
+        });
         showToast('تم تحديث كرسي الواجهة الترويجي بنجاح', 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, `campaigns/${campaign.id}`);
       }
     },
-    [refreshCatalog, showToast]
+    [showToast]
   );
 
   const updateSubmissionStatus = useCallback(
@@ -2785,7 +2967,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const now = new Date().toISOString();
       try {
-        await runTransaction(db, async (tx) => {
+        const appliedResult = await runTransaction(db, async (tx) => {
           const subRef = doc(db, 'submissions', submissionId);
           const subSnap = await tx.get(subRef);
           if (!subSnap.exists()) throw new Error('البلاغ غير موجود');
@@ -2846,9 +3028,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             adminNote: adminNote?.trim() || 'تم التحقق وتطبيق التعديلات فعلياً على صفحة المكان.',
             updatedAt: now,
           });
+          return { targetPlaceId: sub.targetPlaceId, changes };
         });
 
-        refreshCatalog();
+        if (appliedResult.targetPlaceId) {
+          // Update memory state and TTL cache immediately without re-reading Firestore
+          setCloudPlaces((prev) => {
+            if (!prev) return prev;
+            const next = prev.map((p) =>
+              p.id === appliedResult.targetPlaceId
+                ? ({ ...p, ...appliedResult.changes, updatedAt: now } as Place)
+                : p
+            );
+            writeOfflineCatalog({ places: next });
+            return next;
+          });
+        }
         showToast('تم اعتماد وتطبيق التصحيحات فعلياً على بيانات المكان مع حفظ السجل السابق', 'success');
         return true;
       } catch (error) {
@@ -2856,7 +3051,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [isAdminWriter, user, adminProfile, refreshCatalog, showToast]
+    [isAdminWriter, user, adminProfile, showToast]
   );
 
   // Atomic, Idempotent Publish Place from Submission (prevents duplicates on double-click/retry)
@@ -2924,7 +3119,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
         });
 
-        refreshCatalog();
+        setCloudPlaces((prev) => {
+          const base = prev ?? [];
+          const next = [placePayload, ...base.filter((p) => p.id !== placePayload.id)];
+          writeOfflineCatalog({ places: next });
+          return next;
+        });
         showToast(`تم اعتماد ونشر «${place.name}» بنجاح دون تكرار`, 'success');
         return true;
       } catch (error) {
@@ -2932,7 +3132,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [isAdminWriter, user, adminProfile, refreshCatalog, showToast]
+    [isAdminWriter, user, adminProfile, showToast]
   );
 
   // Atomic, Idempotent Publish Property from Submission
@@ -2972,7 +3172,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
         });
 
-        refreshCatalog();
+        setCloudProperties((prev) => {
+          const base = prev ?? [];
+          const next = [propPayload, ...base.filter((p) => p.id !== propPayload.id)];
+          writeOfflineCatalog({ properties: next });
+          return next;
+        });
         showToast('تم اعتماد ونشر العقار بنجاح دون تكرار', 'success');
         return true;
       } catch (error) {
@@ -2980,7 +3185,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
     },
-    [isAdminWriter, user, adminProfile, refreshCatalog, showToast]
+    [isAdminWriter, user, adminProfile, showToast]
   );
 
   const saveWhatsappQueueItem = useCallback(
@@ -3049,18 +3254,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const savePublicSettings = useCallback(
     async (nextSettings: PublicSettings) => {
+      const payload: PublicSettings = { ...nextSettings, updatedAt: new Date().toISOString() };
       try {
         await setDoc(
           doc(db, 'public_settings', 'main'),
-          stripUndefined({ ...nextSettings, updatedAt: new Date().toISOString() })
+          stripUndefined(payload as unknown as Record<string, unknown>)
         );
-        refreshCatalog();
+        setCloudSettings(payload);
+        writeOfflineCatalog({ settings: payload });
         showToast('تم حفظ الإعدادات العامة للمنظومة', 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, 'public_settings/main');
       }
     },
-    [refreshCatalog, showToast]
+    [showToast]
   );
 
   const value: AppContextValue = {

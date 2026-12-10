@@ -15,8 +15,24 @@ import {
   isPlaceSubscribedToFilter,
   sortPlacesByPromoPriority,
 } from '../promoFilters';
-import { isOfflineCatalogFresh, readOfflineCatalog, writeOfflineCatalog } from '../offlineCache';
+import {
+  CATALOG_CACHE_TTL_MS,
+  invalidateOfflineCatalog,
+  isOfflineCatalogFresh,
+  readOfflineCatalog,
+  writeOfflineCatalog,
+} from '../offlineCache';
 import type { OfflineCatalogSnapshot } from '../offlineCache';
+import {
+  hasLoggedAnalyticsInSession,
+  markAnalyticsLoggedInSession,
+  resetMemorySearchAnalyticsForTests,
+  SEARCH_ANALYTICS_IDLE_MS,
+  SEARCH_ANALYTICS_MIN_LENGTH,
+  SEARCH_ANALYTICS_SESSION_MAX,
+  SEARCH_DEBOUNCE_MS,
+  shouldLogSearchAnalytics,
+} from '../searchAnalytics';
 import {
   filterByArabicQueryOrFallback,
   matchesArabicQuery,
@@ -46,7 +62,8 @@ import {
   SUBMISSION_MAX_PER_WINDOW,
   SUBMISSION_WINDOW_MS,
 } from '../submissionRateLimit';
-import type { AnalyticsEvent, Place, PromoFilter, Submission, WeeklySchedule } from '../../types';
+import { mergeDynamicCategoriesFromPlaces } from '../csvDirectory';
+import type { AnalyticsEvent, Category, Place, PromoFilter, Submission, WeeklySchedule } from '../../types';
 
 describe('generateSecureToken', () => {
   it('produces URL-safe unguessable tokens fitting Firestore ID constraints', () => {
@@ -316,7 +333,8 @@ describe('offlineCache (readOfflineCatalog / writeOfflineCatalog)', () => {
     assert.ok(Array.isArray(first.services));
   });
 
-  it('reports TTL freshness for cache-first hydration', () => {
+  it('reports 30-minute TTL freshness for cache-first hydration and supports invalidation', () => {
+    assert.equal(CATALOG_CACHE_TTL_MS, 30 * 60 * 1000);
     const now = Date.now();
     const mk = (cachedAt: string) => ({
       places: [{ id: 'p-1' }],
@@ -324,7 +342,7 @@ describe('offlineCache (readOfflineCatalog / writeOfflineCatalog)', () => {
     }) as unknown as OfflineCatalogSnapshot;
     const fresh = mk(new Date(now - 60_000).toISOString());
     const stale = mk(new Date(now - 8 * 60 * 60 * 1000).toISOString());
-    const justExpired = mk(new Date(now - 7_200_001).toISOString());
+    const justExpired = mk(new Date(now - (CATALOG_CACHE_TTL_MS + 1)).toISOString());
 
     assert.equal(isOfflineCatalogFresh(fresh, now), true);
     assert.equal(isOfflineCatalogFresh(stale, now), false);
@@ -332,6 +350,21 @@ describe('offlineCache (readOfflineCatalog / writeOfflineCatalog)', () => {
     assert.equal(isOfflineCatalogFresh(null, now), false);
     assert.equal(isOfflineCatalogFresh({ cachedAt: 'not-a-date' }, now), false);
     assert.equal(isOfflineCatalogFresh({ places: [] } as unknown as OfflineCatalogSnapshot, now), false);
+
+    const map = new Map<string, string>();
+    const store = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+      removeItem: (k: string) => {
+        map.delete(k);
+      },
+    };
+    assert.equal(writeOfflineCatalog({ places: [] }, store), true);
+    assert.ok(readOfflineCatalog(store));
+    invalidateOfflineCatalog(store);
+    assert.equal(readOfflineCatalog(store), null);
   });
 
   it('skips redundant writes when the serialized content is unchanged', () => {
@@ -972,6 +1005,132 @@ describe('submissionRateLimit & safe Arabic error mapping', () => {
     } finally {
       console.error = origConsoleError;
     }
+  });
+});
+
+describe('mobile WebView runtime safety fallbacks', () => {
+  it('generateSecureToken falls back cleanly without throwing when crypto APIs are unavailable', () => {
+    const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    try {
+      // 1. Neither getRandomValues nor randomUUID available (legacy mobile WebView / non-HTTPS)
+      Object.defineProperty(globalThis, 'crypto', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      const fallbackToken = generateSecureToken('TRK', 20);
+      assert.match(fallbackToken, /^TRK-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{20}$/);
+
+      // 2. Only randomUUID available
+      Object.defineProperty(globalThis, 'crypto', {
+        value: { randomUUID: () => '123e4567-e89b-12d3-a456-426614174000' },
+        configurable: true,
+        writable: true,
+      });
+      const uuidFallbackToken = generateSecureToken('TRK', 20);
+      assert.match(uuidFallbackToken, /^TRK-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{20}$/);
+    } finally {
+      if (cryptoDescriptor) {
+        Object.defineProperty(globalThis, 'crypto', cryptoDescriptor);
+      } else {
+        delete (globalThis as { crypto?: Crypto }).crypto;
+      }
+    }
+  });
+
+  it('mergeDynamicCategoriesFromPlaces normalizes incomplete category documents without crashing', () => {
+    const partialCategories = [
+      null as unknown as Category,
+      { slug: 'pharmacies' } as unknown as Category,
+      { id: 'cat-custom', name: 'خدمات سريعة', slug: 'quick-svc' } as unknown as Category,
+    ];
+    const places = [
+      null as unknown as Place,
+      {
+        id: 'p-1',
+        name: 'صيدلية النور',
+        categoryId: 'cat-pharmacies',
+        categorySlug: 'pharmacies',
+        area: 'أبوحمص',
+        address: 'شارع المحطة',
+        phone: '01012345678',
+        verified: true,
+        featured: false,
+      } as Place,
+    ];
+
+    const merged = mergeDynamicCategoriesFromPlaces(partialCategories, places);
+    assert.ok(merged.length >= 2);
+    const pharmacy = merged.find((c) => c.slug === 'pharmacies');
+    assert.ok(pharmacy);
+    assert.equal(pharmacy.templateType, 'general');
+    assert.equal(pharmacy.name, 'pharmacies');
+    assert.equal(pharmacy.active, true);
+  });
+
+  it('PWA navigateFallbackDenylist excludes static asset extensions without blocking deep links containing query params', () => {
+    const denylist = [
+      /^\/api\//,
+      /^\/__\//,
+      /^\/assets\//,
+      /^\/[^?]*\.[a-zA-Z0-9]{1,16}(?:\?.*)?$/,
+    ];
+    const isDenied = (urlPathAndSearch: string) =>
+      denylist.some((re) => re.test(urlPathAndSearch));
+
+    // Deep links (with or without query strings containing dots) MUST fallback to /index.html
+    assert.equal(isDenied('/places/suggest'), false);
+    assert.equal(isDenied('/places/suggest/'), false);
+    assert.equal(isDenied('/places/suggest?category=heroes'), false);
+    assert.equal(isDenied('/places/suggest?ref=m.facebook.com&v=1.0'), false);
+    assert.equal(isDenied('/track/TRK-12345'), false);
+
+    // Static assets & API paths MUST stay excluded from /index.html fallback
+    assert.equal(isDenied('/assets/OffersAndMorePages-abc123.js'), true);
+    assert.equal(isDenied('/manifest.json'), true);
+    assert.equal(isDenied('/manifest.webmanifest'), true);
+    assert.equal(isDenied('/logo.png?v=2'), true);
+    assert.equal(isDenied('/api/orders/validate'), true);
+  });
+});
+
+describe('searchAnalytics (400ms debounce, >=1.5s idle, >=3 chars, session deduplication)', () => {
+  it('enforces debounce/idle constants, min 3 normalized Arabic chars, Arabic dedup, and session cap', () => {
+    resetMemorySearchAnalyticsForTests();
+    assert.equal(SEARCH_DEBOUNCE_MS, 400);
+    assert.ok(SEARCH_ANALYTICS_IDLE_MS >= 1500);
+    assert.equal(SEARCH_ANALYTICS_MIN_LENGTH, 3);
+
+    const map = new Map<string, string>();
+    const sessionStore = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+    };
+
+    // Short queries (< 3 normalized characters) must never be logged
+    assert.equal(shouldLogSearchAnalytics('طب', 'search', sessionStore), false);
+    assert.equal(shouldLogSearchAnalytics('  د  ', 'zero_search', sessionStore), false);
+
+    // Valid >= 3 char Arabic query logs once, and spelling variants deduplicate in same session
+    assert.equal(shouldLogSearchAnalytics('صيدلية أبوحمص', 'search', sessionStore), true);
+    markAnalyticsLoggedInSession('search', 'صيدلية أبوحمص', sessionStore);
+    assert.equal(shouldLogSearchAnalytics('صيدلية أبوحمص', 'search', sessionStore), false);
+    assert.equal(shouldLogSearchAnalytics('صيدليه ابوحمص', 'search', sessionStore), false);
+    assert.equal(hasLoggedAnalyticsInSession('search', 'صيدليه ابوحمص', sessionStore), true);
+
+    // zero_search for a distinct term logs once then deduplicates
+    assert.equal(shouldLogSearchAnalytics('خدمة نادرة', 'zero_search', sessionStore), true);
+    markAnalyticsLoggedInSession('zero_search', 'خدمة نادرة', sessionStore);
+    assert.equal(shouldLogSearchAnalytics('خدمه نادره', 'zero_search', sessionStore), false);
+
+    // Per-session write cap protects Firestore quota
+    for (let i = 0; i < SEARCH_ANALYTICS_SESSION_MAX; i++) {
+      markAnalyticsLoggedInSession('search', `كلمة_${i}`, sessionStore);
+    }
+    assert.equal(shouldLogSearchAnalytics('استعلام جديد إضافي', 'search', sessionStore), false);
+    resetMemorySearchAnalyticsForTests();
   });
 });
 

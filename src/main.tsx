@@ -20,11 +20,54 @@ if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
     }
   };
+
+  // Recover once automatically if Vite fails to fetch a stale dynamic JS chunk after a deploy
+  window.addEventListener('vite:preloadError', () => {
+    const key = 'abh_vite_preload_reload_v1';
+    try {
+      if (window.sessionStorage.getItem(key) === '1') return;
+      window.sessionStorage.setItem(key, '1');
+    } catch {
+      // ignore restricted storage
+    }
+    window.location.reload();
+  });
 }
 
-// Register PWA Service Worker in production; clean up any stale dev SW in development
+// Register PWA Service Worker in production; clean up any stale dev/legacy script caches
 if (import.meta.env.PROD) {
-  registerSW({ immediate: true });
+  if (typeof caches !== 'undefined') {
+    // Purge legacy static-resources-cache that could hold stale or mismatched script chunks
+    void caches.delete('static-resources-cache').catch(() => {});
+  }
+
+  let refreshingOnSWUpdate = false;
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || refreshingOnSWUpdate) return;
+      refreshingOnSWUpdate = true;
+      window.location.reload();
+    });
+  }
+
+  const updateSW = registerSW({
+    immediate: true,
+    onNeedRefresh() {
+      void updateSW(true);
+    },
+    onRegisteredSW(_swUrl, registration) {
+      if (!registration) return;
+      void registration.update().catch(() => {});
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            void registration.update().catch(() => {});
+          }
+        });
+      }
+    },
+  });
 } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then((registrations) => {
     for (const registration of registrations) {
@@ -33,6 +76,15 @@ if (import.meta.env.PROD) {
       }
     }
   }).catch(() => {});
+}
+
+if (typeof window !== 'undefined') {
+  (window as Window & { __abhAppMounted?: boolean }).__abhAppMounted = true;
+  try {
+    window.sessionStorage.removeItem('abh_boot_sw_recover_v1');
+  } catch {
+    // ignore restricted storage
+  }
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

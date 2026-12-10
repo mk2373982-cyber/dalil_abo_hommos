@@ -488,7 +488,22 @@ export function mergeDynamicCategoriesFromPlaces(
   places: Place[],
   seedRealEstateCategory?: Category
 ): Category[] {
-  const result: Category[] = [...baseCategories];
+  const safeBase = Array.isArray(baseCategories)
+    ? baseCategories.filter((cat): cat is Category => Boolean(cat && typeof cat === 'object' && cat.slug))
+    : [];
+  const safePlaces = Array.isArray(places) ? places.filter(Boolean) : [];
+  const result: Category[] = safeBase.map((cat) => ({
+    ...cat,
+    id: cat.id || `cat-${cat.slug}`,
+    name: cat.name || cat.slug,
+    slug: cat.slug,
+    iconKey: cat.iconKey || 'store',
+    bgColor: cat.bgColor || '#f1f5f9',
+    iconColor: cat.iconColor || '#334155',
+    templateType: cat.templateType || 'general',
+    order: typeof cat.order === 'number' && Number.isFinite(cat.order) ? cat.order : 99,
+    active: cat.active !== false,
+  }));
   const bySlug = new Map<string, Category>();
   const byId = new Map<string, Category>();
 
@@ -511,7 +526,7 @@ export function mergeDynamicCategoriesFromPlaces(
   }
 
   // Synthesize missing category cards for any places whose categorySlug isn't in `result`
-  for (const place of places) {
+  for (const place of safePlaces) {
     const slug = (place.categorySlug || '').trim();
     if (!slug || bySlug.has(slug)) continue;
 

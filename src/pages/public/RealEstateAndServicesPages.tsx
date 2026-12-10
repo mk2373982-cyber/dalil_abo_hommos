@@ -24,6 +24,9 @@ import { useApp } from '../../context/AppContext';
 import { CivicImage, PublicRootLayout, QRCodeCard, StackLayout } from '../../components/SharedUI';
 import { WebPImageUploadField } from '../../components/WebPImageUploadField';
 import { ListingSeo } from '../../components/ListingSeo';
+import { InfiniteScrollSentinel } from '../../components/InfiniteScrollSentinel';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { SEARCH_DEBOUNCE_MS } from '../../lib/searchAnalytics';
 import {
   AnimatedEmptyState,
   AnimatedFilterChip,
@@ -46,12 +49,14 @@ import {
 } from '../../lib/categoryFilters';
 import { ABU_HOMS_AREAS } from '../../data/seedData';
 import { buildWhatsAppUrl, validateEgyptPhone } from '../../lib/formatters';
-import { matchesArabicQuery } from '../../lib/arabicSearch';
+import { filterByArabicQueryOrFallback } from '../../lib/arabicSearch';
 import { findCategoryPresetBySlug, matchesCategorySlugOrMainName } from '../../lib/csvDirectory';
 import { evaluateOpenStatus } from '../../lib/workingHours';
 import { readCitizenProfile } from '../../lib/citizenProfile';
 import { mapCitizenWriteErrorToArabic } from '../../lib/submissionRateLimit';
 import type { Category } from '../../types';
+
+const LIST_PAGE_SIZE = 18;
 
 export const RealEstateListPage: React.FC = () => {
   const { categories, properties, agencies } = useApp();
@@ -59,6 +64,8 @@ export const RealEstateListPage: React.FC = () => {
   const [propType, setPropType] = useState<'all' | 'apartment' | 'shop' | 'land'>('all');
   const [selectedCategoryFilterId, setSelectedCategoryFilterId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [shownCount, setShownCount] = useState(LIST_PAGE_SIZE);
+  const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
 
   const realEstateCategory = useMemo(
     () => categories.find((c) => c.slug === 'real-estate'),
@@ -82,15 +89,22 @@ export const RealEstateListPage: React.FC = () => {
       selectedCategoryFilterId,
       customRealEstateFilters
     );
-    return afterCatFilter.filter((p) => {
+    const structural = afterCatFilter.filter((p) => {
       if (listingType !== 'all' && p.listingType !== listingType) return false;
       if (propType !== 'all' && p.propertyType !== propType) return false;
-      if (search.trim()) {
-        return matchesArabicQuery(`${p.title} ${p.area} ${p.address || ''}`, search);
-      }
       return true;
     });
-  }, [approvedProperties, selectedCategoryFilterId, customRealEstateFilters, listingType, propType, search]);
+    if (!debouncedSearch.trim()) return structural;
+    return filterByArabicQueryOrFallback(
+      structural,
+      (p) => `${p.title} ${p.area} ${p.address || ''} ${p.description || ''} ${p.finishing || ''} ${p.agencyName || ''}`,
+      debouncedSearch
+    );
+  }, [approvedProperties, selectedCategoryFilterId, customRealEstateFilters, listingType, propType, debouncedSearch]);
+
+  useEffect(() => {
+    setShownCount(LIST_PAGE_SIZE);
+  }, [debouncedSearch, listingType, propType, selectedCategoryFilterId]);
 
   return (
     <PublicRootLayout>
@@ -219,7 +233,7 @@ export const RealEstateListPage: React.FC = () => {
           </AnimatedEmptyState>
         ) : (
         <AnimatedListContainer className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filtered.map((prop, idx) => (
+          {filtered.slice(0, shownCount).map((prop, idx) => (
             <AnimatedListItem key={prop.id} index={idx}>
               <Link
                 to={`/real-estate/${prop.id}`}
@@ -265,6 +279,12 @@ export const RealEstateListPage: React.FC = () => {
             </AnimatedListItem>
           ))}
         </AnimatedListContainer>
+        )}
+        {filtered.length > 0 && (
+          <InfiniteScrollSentinel
+            onLoadMore={() => setShownCount((v) => Math.min(v + LIST_PAGE_SIZE, filtered.length))}
+            hasMore={shownCount < filtered.length}
+          />
         )}
       </div>
     </PublicRootLayout>
@@ -849,11 +869,18 @@ export const GenericServiceCategoryPage: React.FC<{ forcedCategorySlug?: string 
   const { categories, activePromoFilters, places, logAnalyticsEvent } = useApp();
   const [search, setSearch] = useState('');
   const [selectedFilterId, setSelectedFilterId] = useState<string | null>(null);
+  const [shownCount, setShownCount] = useState(LIST_PAGE_SIZE);
+  const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
 
   useEffect(() => {
     setSelectedFilterId(null);
     setSearch('');
+    setShownCount(LIST_PAGE_SIZE);
   }, [activeSlug]);
+
+  useEffect(() => {
+    setShownCount(LIST_PAGE_SIZE);
+  }, [debouncedSearch, selectedFilterId]);
 
   const category = useMemo<Category | undefined>(() => {
     const existing = categories.find((c) => c.slug === activeSlug);
@@ -891,16 +918,16 @@ export const GenericServiceCategoryPage: React.FC<{ forcedCategorySlug?: string 
       effectiveFilters,
       activePromoFilters
     );
-    if (search.trim()) {
-      list = list.filter((p) =>
-        matchesArabicQuery(
-          `${p.name} ${p.specialty || ''} ${p.subCategory || ''} ${p.mainCategoryName || ''} ${p.area} ${p.address} ${p.phone || ''} ${(p.tags || []).join(' ')}`,
-          search
-        )
+    if (debouncedSearch.trim()) {
+      list = filterByArabicQueryOrFallback(
+        list,
+        (p) =>
+          `${p.name} ${p.specialty || ''} ${p.subCategory || ''} ${p.mainCategoryName || ''} ${p.area} ${p.address} ${p.description || ''} ${p.phone || ''} ${(p.tags || []).join(' ')}`,
+        debouncedSearch
       );
     }
     return sortPlacesByPromoPriority(list, activePromoFilters);
-  }, [baseCategoryPlaces, selectedFilterId, effectiveFilters, search, activePromoFilters]);
+  }, [baseCategoryPlaces, selectedFilterId, effectiveFilters, debouncedSearch, activePromoFilters]);
 
   const pagePath = forcedCategorySlug ? `/${forcedCategorySlug}` : `/services/${activeSlug}`;
   const pageTitle = category?.name || 'الخدمات والأنشطة';
@@ -992,7 +1019,7 @@ export const GenericServiceCategoryPage: React.FC<{ forcedCategorySlug?: string 
           </AnimatedEmptyState>
         ) : (
           <AnimatedListContainer className="space-y-3">
-            {categoryPlaces.map((place, idx) => {
+            {categoryPlaces.slice(0, shownCount).map((place, idx) => {
               const hasHoursInfo = Boolean(
                 place.hours?.trim() || place.workingSchedule || place.is24Hours
               );
@@ -1127,6 +1154,12 @@ export const GenericServiceCategoryPage: React.FC<{ forcedCategorySlug?: string 
               );
             })}
           </AnimatedListContainer>
+        )}
+        {categoryPlaces.length > 0 && (
+          <InfiniteScrollSentinel
+            onLoadMore={() => setShownCount((v) => Math.min(v + LIST_PAGE_SIZE, categoryPlaces.length))}
+            hasMore={shownCount < categoryPlaces.length}
+          />
         )}
       </div>
     </StackLayout>

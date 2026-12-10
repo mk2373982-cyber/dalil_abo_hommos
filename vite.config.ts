@@ -23,7 +23,8 @@ export default defineConfig(({mode}) => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['logo.png'],
+        manifestFilename: 'manifest.json',
+        includeAssets: ['logo.png', 'apple-touch-icon.png', 'icon.svg', 'manifest.webmanifest'],
         manifest: {
           id: '/',
           name: 'دليل أبوحمص',
@@ -39,19 +40,19 @@ export default defineConfig(({mode}) => {
           scope: '/',
           icons: [
             {
-              src: 'logo.png',
+              src: '/logo.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: 'logo.png',
+              src: '/logo.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: 'logo.png',
+              src: '/logo.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -59,13 +60,18 @@ export default defineConfig(({mode}) => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2,webmanifest}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2,webmanifest}', 'manifest.json'],
           globIgnores: ['**/assets/aistudio/**'],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/__\//,
+            /^\/assets\//,
+            /^\/[^?]*\.[a-zA-Z0-9]{1,16}(?:\?.*)?$/,
+          ],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
             {
@@ -75,27 +81,6 @@ export default defineConfig(({mode}) => {
                 cacheName: 'places-images-cache',
                 expiration: {
                   maxEntries: 250,
-                  maxAgeSeconds: 60 * 60 * 24 * 30,
-                  purgeOnQuotaError: true,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: ({ request, url, sameOrigin }) =>
-                sameOrigin &&
-                !url.pathname.startsWith('/@') &&
-                !url.pathname.startsWith('/__') &&
-                (request.destination === 'script' ||
-                  request.destination === 'style' ||
-                  request.destination === 'worker'),
-              handler: 'StaleWhileRevalidate',
-              options: {
-                cacheName: 'static-resources-cache',
-                expiration: {
-                  maxEntries: 80,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
                   purgeOnQuotaError: true,
                 },

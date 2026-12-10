@@ -14,23 +14,31 @@ function setMetaTag(selector: string, content: string) {
  */
 export function usePageSeo(title?: string, description?: string) {
   useEffect(() => {
-    const fullTitle = title ? `${title} | دليل أبوحمص` : DEFAULT_TITLE;
-    const desc = description?.trim() || DEFAULT_DESC;
+    try {
+      const fullTitle = title ? `${title} | دليل أبوحمص` : DEFAULT_TITLE;
+      const desc = description?.trim() || DEFAULT_DESC;
 
-    document.title = fullTitle;
-    setMetaTag('meta[name="description"]', desc);
-    setMetaTag('meta[property="og:title"]', fullTitle);
-    setMetaTag('meta[property="og:description"]', desc);
-    setMetaTag('meta[name="twitter:title"]', fullTitle);
-    setMetaTag('meta[name="twitter:description"]', desc);
+      document.title = fullTitle;
+      setMetaTag('meta[name="description"]', desc);
+      setMetaTag('meta[property="og:title"]', fullTitle);
+      setMetaTag('meta[property="og:description"]', desc);
+      setMetaTag('meta[name="twitter:title"]', fullTitle);
+      setMetaTag('meta[name="twitter:description"]', desc);
+    } catch {
+      // Ignore DOM meta restrictions in embedded mobile WebViews
+    }
 
     return () => {
-      document.title = DEFAULT_TITLE;
-      setMetaTag('meta[name="description"]', DEFAULT_DESC);
-      setMetaTag('meta[property="og:title"]', DEFAULT_TITLE);
-      setMetaTag('meta[property="og:description"]', DEFAULT_DESC);
-      setMetaTag('meta[name="twitter:title"]', DEFAULT_TITLE);
-      setMetaTag('meta[name="twitter:description"]', DEFAULT_DESC);
+      try {
+        document.title = DEFAULT_TITLE;
+        setMetaTag('meta[name="description"]', DEFAULT_DESC);
+        setMetaTag('meta[property="og:title"]', DEFAULT_TITLE);
+        setMetaTag('meta[property="og:description"]', DEFAULT_DESC);
+        setMetaTag('meta[name="twitter:title"]', DEFAULT_TITLE);
+        setMetaTag('meta[name="twitter:description"]', DEFAULT_DESC);
+      } catch {
+        // Ignore
+      }
     };
   }, [title, description]);
 }

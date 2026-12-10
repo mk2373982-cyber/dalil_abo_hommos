@@ -15,6 +15,7 @@ import {
   Package,
   Phone,
   Pill,
+  Search,
   ShieldAlert,
   Star,
   Wrench,
@@ -23,6 +24,10 @@ import { db } from '../../firebase';
 import { useApp } from '../../context/AppContext';
 import { CivicImage, QRCodeCard, StackLayout } from '../../components/SharedUI';
 import { ListingSeo } from '../../components/ListingSeo';
+import { InfiniteScrollSentinel } from '../../components/InfiniteScrollSentinel';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { SEARCH_DEBOUNCE_MS } from '../../lib/searchAnalytics';
+import { filterByArabicQueryOrFallback } from '../../lib/arabicSearch';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AnimatedEmptyState,
@@ -45,9 +50,14 @@ import { readCitizenProfile } from '../../lib/citizenProfile';
 import { mapCitizenWriteErrorToArabic } from '../../lib/submissionRateLimit';
 import type { DeliveryRide } from '../../types';
 
+const HEROES_PAGE_SIZE = 18;
+
 export const HeroesListPage: React.FC = () => {
   const { categories, places, activePromoFilters } = useApp();
+  const [search, setSearch] = useState('');
   const [selectedFilterId, setSelectedFilterId] = useState<string | null>(null);
+  const [shownCount, setShownCount] = useState(HEROES_PAGE_SIZE);
+  const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
 
   const heroesCategory = useMemo(
     () => categories.find((c) => c.slug === 'heroes'),
@@ -68,14 +78,28 @@ export const HeroesListPage: React.FC = () => {
   );
 
   const heroes = useMemo(() => {
-    const list = applyCategoryFilterSelection(
+    let list = applyCategoryFilterSelection(
       baseHeroes,
       selectedFilterId,
       effectiveFilters,
       activePromoFilters
     );
+    if (debouncedSearch.trim()) {
+      list = filterByArabicQueryOrFallback(
+        list,
+        (h) =>
+          `${h.name} ${h.specialty || ''} ${h.subCategory || ''} ${h.area} ${h.address} ${h.description || ''} ${(
+            h.tags || []
+          ).join(' ')}`,
+        debouncedSearch
+      );
+    }
     return sortPlacesByPromoPriority(list, activePromoFilters);
-  }, [baseHeroes, selectedFilterId, effectiveFilters, activePromoFilters]);
+  }, [baseHeroes, selectedFilterId, effectiveFilters, debouncedSearch, activePromoFilters]);
+
+  useEffect(() => {
+    setShownCount(HEROES_PAGE_SIZE);
+  }, [debouncedSearch, selectedFilterId]);
 
   return (
     <StackLayout
@@ -120,6 +144,20 @@ export const HeroesListPage: React.FC = () => {
           </div>
         </FadeInUp>
 
+        {/* Search */}
+        <FadeInUp delay={0.04}>
+          <div className="relative">
+            <Search size={18} className="absolute right-4 top-1/2 -translate-y-1/2 text-[#0f5132]" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="ابحث باسم الحرفي، الصنعة، أو المنطقة..."
+              className="w-full min-h-[48px] pr-11 pl-4 rounded-2xl bg-white border border-[#e4ece7] focus:border-[#0f5132] focus:outline-none text-sm"
+            />
+          </div>
+        </FadeInUp>
+
         {/* Dynamic Category Filters Bar (Fixed VIP & الأكثر تميزاً + Admin Custom / Auto Filters) */}
         <CategoryFilterChipsBar
           category={heroesCategory}
@@ -139,7 +177,7 @@ export const HeroesListPage: React.FC = () => {
           </AnimatedEmptyState>
         ) : (
         <AnimatedListContainer className="space-y-3.5">
-          {heroes.map((hero, idx) => (
+          {heroes.slice(0, shownCount).map((hero, idx) => (
             <AnimatedListItem key={hero.id} index={idx}>
               <Link
                 to={`/heroes/${hero.id}`}
@@ -180,6 +218,12 @@ export const HeroesListPage: React.FC = () => {
             </AnimatedListItem>
           ))}
         </AnimatedListContainer>
+        )}
+        {heroes.length > 0 && (
+          <InfiniteScrollSentinel
+            onLoadMore={() => setShownCount((v) => Math.min(v + HEROES_PAGE_SIZE, heroes.length))}
+            hasMore={shownCount < heroes.length}
+          />
         )}
       </div>
     </StackLayout>
