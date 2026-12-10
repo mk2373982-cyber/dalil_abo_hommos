@@ -54,6 +54,7 @@ import {
   triggerVibration,
 } from '../../lib/alertSounds';
 import { buildWhatsAppUrl, validateEgyptPhone } from '../../lib/formatters';
+import { mapCitizenWriteErrorToArabic } from '../../lib/submissionRateLimit';
 import type { ClinicQueue, ClinicTicket } from '../../types';
 
 export const MedicalListPage: React.FC = () => {
@@ -680,11 +681,13 @@ export const DoctorBookingPage: React.FC = () => {
       });
       navigate('/medical/booking/confirmed', { state: { ticket, doctor } });
     } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'تعذر تثبيت الحجز حالياً، يرجى مراجعة البيانات والمحاولة مرة أخرى';
-      showToast(msg, 'error');
+      showToast(
+        mapCitizenWriteErrorToArabic(
+          err,
+          'تعذر تثبيت الحجز حالياً، يرجى مراجعة البيانات والمحاولة مرة أخرى'
+        ),
+        'error'
+      );
     } finally {
       setSubmitting(false);
     }

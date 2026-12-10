@@ -11,6 +11,7 @@ import {
   orderBy,
   query,
   runTransaction,
+  serverTimestamp,
   setDoc,
   updateDoc,
   where,
@@ -19,6 +20,7 @@ import {
 import {
   auth,
   db,
+  ensureAnonymousSession,
   handleFirestoreError,
   logFirestoreListenerError,
   loginWithGoogle,
@@ -30,6 +32,12 @@ import { buildPlaceMenuPriceMap, computeAuthoritativeOrder } from '../lib/orderP
 import { getCairoDateString } from '../lib/workingHours';
 import { isOfflineCatalogFresh, readOfflineCatalog, writeOfflineCatalog } from '../lib/offlineCache';
 import { appendActivityHistory, saveCitizenProfile } from '../lib/citizenProfile';
+import {
+  checkSubmissionRateLimit,
+  FriendlySubmissionError,
+  recordSubmissionTimestamp,
+  saveLocalSubmissionReceipt,
+} from '../lib/submissionRateLimit';
 import { mergeDynamicCategoriesFromPlaces } from '../lib/csvDirectory';
 import {
   SEED_AGENCIES,
@@ -98,6 +106,46 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
     if (v !== undefined) out[k] = v;
   }
   return out;
+}
+
+function normalizeTimestampValue(val: unknown): string | undefined {
+  if (typeof val === 'string') return val;
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toDate' in val &&
+    typeof (val as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  return undefined;
+}
+
+function toEpochMs(val: unknown): number | null {
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toMillis' in val &&
+    typeof (val as { toMillis: () => number }).toMillis === 'function'
+  ) {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  if (typeof val === 'string') {
+    const ms = Date.parse(val);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+function normalizeSubmissionDoc(id: string, raw: Record<string, unknown>): Submission {
+  const base = raw as unknown as Submission;
+  return {
+    ...base,
+    id,
+    createdAt: normalizeTimestampValue(raw.createdAt),
+    updatedAt: normalizeTimestampValue(raw.updatedAt),
+    reviewedAt: normalizeTimestampValue(raw.reviewedAt),
+  };
 }
 
 // Public catalog fetch bounds. Each one-time `getDocs` query is capped (and ordered by
@@ -474,7 +522,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
-      if (!firebaseUser) {
+      if (!firebaseUser || firebaseUser.isAnonymous) {
         setAdminProfile(null);
         setAuthReady(true);
         return;
@@ -945,7 +993,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       onSnapshot(
         query(collection(db, 'submissions'), orderBy('createdAt', 'desc'), limit(submissionsLimit)),
         (snap) => {
-          const list = snap.docs.map((d) => ({ ...(d.data() as Submission), id: d.id }));
+          const list = snap.docs.map((d) =>
+            normalizeSubmissionDoc(d.id, d.data() as Record<string, unknown>)
+          );
           setSubmissions(list);
           setHasMoreSubmissions(snap.docs.length >= submissionsLimit);
         },
@@ -1488,6 +1538,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error(phoneCheck.error || 'يرجى إدخال رقم موبايل مصري صحيح');
       }
 
+      await ensureAnonymousSession();
+
       const now = new Date().toISOString();
       const todayCairo = getCairoDateString();
       const ticketId = generateSafeId('TKT');
@@ -1592,6 +1644,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!phoneCheck.valid) {
         throw new Error(phoneCheck.error || 'يرجى إدخال رقم موبايل مصري صحيح');
       }
+
+      await ensureAnonymousSession();
 
       const now = new Date().toISOString();
       let authoritativeName = input.restaurantName;
@@ -1770,6 +1824,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error(phoneCheck.error || 'يرجى إدخال رقم موبايل مصري صحيح');
       }
 
+      await ensureAnonymousSession();
+
       const now = new Date().toISOString();
       const rideId = generateSafeId('DLV');
       const ride: DeliveryRide = {
@@ -1828,11 +1884,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }): Promise<Submission> => {
       const phoneCheck = validateEgyptPhone(input.submitterPhone, { allowLandline: true });
       if (!phoneCheck.valid) {
-        throw new Error(phoneCheck.error || 'يرجى إدخال رقم هاتف مصري صحيح');
+        throw new FriendlySubmissionError(
+          phoneCheck.error || 'يرجى إدخال رقم هاتف مصري صحيح',
+          'INVALID_PHONE'
+        );
       }
 
-      const now = new Date().toISOString();
+      const rateCheck = checkSubmissionRateLimit();
+      if (!rateCheck.allowed) {
+        throw new FriendlySubmissionError(
+          rateCheck.message || 'تم تجاوز الحد المسموح مؤقتاً، يرجى المحاولة لاحقاً.',
+          'LOCAL_RATE_LIMIT'
+        );
+      }
+
+      const activeUser = await ensureAnonymousSession();
+      const nowIso = new Date().toISOString();
       const token = generateSafeId('TRK');
+
       const submission: Submission = {
         id: token,
         trackingToken: token,
@@ -1841,18 +1910,101 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         title: input.title.trim(),
         submitterName: input.submitterName.trim(),
         submitterPhone: phoneCheck.displayLocal,
+        submitterUid: activeUser.uid,
         payload: input.payload || {},
         previousData: input.previousData,
         status: 'received',
-        adminNote: 'تم استلام طلبك بنجاح وسيتم مراجعته من فريق دليل أبوحمص خلال أقل من 24 ساعة.',
-        createdAt: now,
-        updatedAt: now,
+        createdAt: nowIso,
+        updatedAt: nowIso,
       };
+
+      const firestoreSubmission = stripUndefined({
+        id: token,
+        trackingToken: token,
+        type: input.type,
+        targetPlaceId: input.targetPlaceId,
+        title: input.title.trim(),
+        submitterName: input.submitterName.trim(),
+        submitterPhone: phoneCheck.displayLocal,
+        submitterUid: activeUser.uid,
+        payload: input.payload || {},
+        previousData: input.previousData,
+        status: 'received',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
       try {
-        await setDoc(doc(db, 'submissions', token), stripUndefined(submission as unknown as Record<string, unknown>));
+        await runTransaction(db, async (tx) => {
+          const limitRef = doc(db, 'submission_limits', activeUser.uid);
+          const subRef = doc(db, 'submissions', token);
+          const limitSnap = await tx.get(limitRef);
+          const nowMs = Date.now();
+
+          if (!limitSnap.exists()) {
+            tx.set(limitRef, {
+              uid: activeUser.uid,
+              lastSubmittedAt: serverTimestamp(),
+              windowStartAt: serverTimestamp(),
+              windowCount: 1,
+            });
+          } else {
+            const limitData = limitSnap.data() as Record<string, unknown>;
+            const lastMs = toEpochMs(limitData.lastSubmittedAt);
+            const windowStartMs = toEpochMs(limitData.windowStartAt);
+            const currentCount =
+              typeof limitData.windowCount === 'number' && Number.isFinite(limitData.windowCount)
+                ? limitData.windowCount
+                : 0;
+
+            if (lastMs !== null && nowMs - lastMs < 15_000) {
+              const waitSec = Math.max(1, Math.ceil((15_000 - (nowMs - lastMs)) / 1000));
+              throw new FriendlySubmissionError(
+                `تم إرسال طلبك السابق للتو. يرجى الانتظار ${waitSec} ثانية قبل إرسال طلب جديد.`,
+                'BURST_COOLDOWN'
+              );
+            }
+
+            const windowExpired =
+              windowStartMs === null || nowMs - windowStartMs > 10 * 60 * 1000 + 20_000;
+
+            if (windowExpired) {
+              tx.set(limitRef, {
+                uid: activeUser.uid,
+                lastSubmittedAt: serverTimestamp(),
+                windowStartAt: serverTimestamp(),
+                windowCount: 1,
+              });
+            } else if (currentCount >= 3) {
+              const remainingMin = Math.max(
+                1,
+                Math.ceil((windowStartMs + 10 * 60 * 1000 - nowMs) / 60_000)
+              );
+              throw new FriendlySubmissionError(
+                `تم تجاوز الحد المسموح للطلبات من هذا المتصفح مؤقتاً. يرجى المحاولة مرة أخرى بعد ${remainingMin} ${
+                  remainingMin === 1 ? 'دقيقة' : remainingMin === 2 ? 'دقيقتين' : 'دقائق'
+                }.`,
+                'UID_RATE_LIMIT'
+              );
+            } else {
+              tx.update(limitRef, {
+                lastSubmittedAt: serverTimestamp(),
+                windowCount: currentCount + 1,
+              });
+            }
+          }
+
+          tx.set(subRef, firestoreSubmission);
+        });
       } catch (error) {
+        if (error instanceof FriendlySubmissionError) {
+          throw error;
+        }
         handleFirestoreError(error, OperationType.CREATE, `submissions/${token}`);
       }
+
+      recordSubmissionTimestamp();
+      saveLocalSubmissionReceipt(submission);
       appendActivityHistory({
         type: 'submission',
         code: token,
@@ -2606,17 +2758,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const target = submissions.find((s) => s.id === submissionId);
       if (!target) return;
       const now = new Date().toISOString();
-      const updated: Submission = {
-        ...target,
+      const patch = stripUndefined({
         status,
         adminNote: adminNote ?? target.adminNote,
         reviewedBy: adminProfile?.name || user?.email || 'إدارة الدليل',
         reviewedByUid: user?.uid,
         reviewedAt: now,
-        updatedAt: now,
-      };
+        updatedAt: serverTimestamp(),
+      });
       try {
-        await setDoc(doc(db, 'submissions', submissionId), stripUndefined(updated as unknown as Record<string, unknown>));
+        await updateDoc(doc(db, 'submissions', submissionId), patch);
         showToast('تم تحديث حالة الطلب وتوثيق المراجعة في السجل', 'success');
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `submissions/${submissionId}`);

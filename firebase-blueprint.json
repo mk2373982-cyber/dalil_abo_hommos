@@ -300,7 +300,8 @@
         "submitterPhone": { "type": "string", "maxLength": 40 },
         "payload": { "type": "object" },
         "previousData": { "type": "object" },
-        "status": { "type": "string", "enum": ["received", "reviewing", "approved", "rejected", "expired"] },
+        "status": { "type": "string", "enum": ["received", "pending", "reviewing", "approved", "rejected", "expired"] },
+        "submitterUid": { "type": "string", "maxLength": 128 },
         "adminNote": { "type": "string", "maxLength": 1000 },
         "applied": { "type": "boolean" },
         "appliedChanges": { "type": "object" },
@@ -311,7 +312,19 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["trackingToken", "type", "title", "submitterName", "submitterPhone", "status"]
+      "required": ["trackingToken", "type", "title", "submitterName", "submitterPhone", "submitterUid", "status"]
+    },
+    "SubmissionLimit": {
+      "title": "SubmissionLimit",
+      "description": "Per-UID anti-spam rate limiting tracker synchronized atomically with submissions",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "lastSubmittedAt": { "type": "string", "format": "date-time" },
+        "windowStartAt": { "type": "string", "format": "date-time" },
+        "windowCount": { "type": "number" }
+      },
+      "required": ["uid", "lastSubmittedAt", "windowStartAt", "windowCount"]
     },
     "WhatsappQueueItem": {
       "title": "WhatsappQueueItem",
@@ -430,6 +443,7 @@
     "/restaurant_orders/{orderId}": { "schema": { "$ref": "#/entities/RestaurantOrder" }, "description": "Live restaurant orders" },
     "/delivery_rides/{rideId}": { "schema": { "$ref": "#/entities/DeliveryRide" }, "description": "Live unified delivery rides" },
     "/submissions/{submissionId}": { "schema": { "$ref": "#/entities/Submission" }, "description": "Citizen suggestions, reports, ad requests, and inspections" },
+    "/submission_limits/{uid}": { "schema": { "$ref": "#/entities/SubmissionLimit" }, "description": "Per-UID submission anti-spam rate limits" },
     "/whatsapp_queue/{itemId}": { "schema": { "$ref": "#/entities/WhatsappQueueItem" }, "description": "Admin manual WhatsApp follow-up queue" },
     "/finance_config/{configId}": { "schema": { "$ref": "#/entities/FinanceConfig" }, "description": "Partner profit-split config" },
     "/finance_settlements/{settlementId}": { "schema": { "$ref": "#/entities/FinanceSettlement" }, "description": "Historical locked settlements" },

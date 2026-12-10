@@ -168,7 +168,7 @@ export const AdminLoginPage: React.FC = () => {
                 </div>
               )}
 
-              {user && !isAdmin && (
+              {user && !user.isAnonymous && !isAdmin && (
                 <div className="p-4 rounded-2xl bg-[#fef3c7] border border-[#f5d061] text-[#735c00] text-xs leading-relaxed space-y-3">
                   <p className="font-bold">
                     {isPartner
@@ -280,7 +280,9 @@ export const AdminDashboardPage: React.FC = () => {
   } = useApp();
   const [seeding, setSeeding] = useState(false);
 
-  const pendingSubmissions = submissions.filter((s) => s.status === 'received' || s.status === 'reviewing');
+  const pendingSubmissions = submissions.filter(
+    (s) => s.status === 'received' || s.status === 'pending' || s.status === 'reviewing'
+  );
   const activeOrders = restaurantOrders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled');
   const activeRides = deliveryRides.filter((r) => r.status !== 'delivered' && r.status !== 'cancelled');
   const waitingTickets = clinicTickets.filter((t) => t.status === 'waiting' || t.status === 'called');

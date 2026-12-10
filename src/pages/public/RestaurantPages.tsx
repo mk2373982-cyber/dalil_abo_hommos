@@ -47,6 +47,7 @@ import { matchesArabicQuery } from '../../lib/arabicSearch';
 import { calculateDeliveryFee } from '../../lib/orderPricing';
 import { evaluateOpenStatus } from '../../lib/workingHours';
 import { readCitizenProfile } from '../../lib/citizenProfile';
+import { mapCitizenWriteErrorToArabic } from '../../lib/submissionRateLimit';
 import type { DeliveryCoords, RestaurantOrder } from '../../types';
 
 export const RestaurantsListPage: React.FC = () => {
@@ -673,8 +674,13 @@ export const RestaurantCartPage: React.FC = () => {
       });
       navigate(`/orders/tracking/${order.id}`);
     } catch (err) {
-      const msg = err instanceof Error && err.message ? err.message : 'تعذر إرسال الطلب حالياً، يرجى التأكد من البيانات والمحاولة مرة أخرى';
-      showToast(msg, 'error');
+      showToast(
+        mapCitizenWriteErrorToArabic(
+          err,
+          'تعذر إرسال الطلب حالياً، يرجى التأكد من البيانات والمحاولة مرة أخرى'
+        ),
+        'error'
+      );
     } finally {
       setSubmitting(false);
     }

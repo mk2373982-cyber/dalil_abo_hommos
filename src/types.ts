@@ -347,7 +347,8 @@ export interface Submission {
   submitterPhone: string;
   payload?: Record<string, string | number | boolean>;
   previousData?: Record<string, string | number | boolean>;
-  status: 'received' | 'reviewing' | 'approved' | 'rejected' | 'expired';
+  status: 'received' | 'pending' | 'reviewing' | 'approved' | 'rejected' | 'expired';
+  submitterUid?: string;
   adminNote?: string;
   applied?: boolean;
   appliedChanges?: Record<string, string | number | boolean>;

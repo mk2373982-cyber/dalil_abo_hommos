@@ -697,7 +697,7 @@ export const PartnerConsoleGate: React.FC<{
               </div>
             )}
 
-            {user && (!isPartner || !hasScopeAccess || needsPlaceAssignment) && (
+            {user && !user.isAnonymous && (!isPartner || !hasScopeAccess || needsPlaceAssignment) && (
               <div className="p-3.5 rounded-2xl bg-[#fef3c7] border border-[#f5d061] text-[#735c00] text-xs leading-relaxed text-right space-y-2">
                 <p className="font-bold">
                   {!isPartner
@@ -738,7 +738,7 @@ export const PartnerConsoleGate: React.FC<{
               {signingIn ? 'جارٍ فتح نافذة Google...' : 'تسجيل دخول المشغّل عبر Google'}
             </button>
 
-            {user && (
+            {user && !user.isAnonymous && (
               <button
                 type="button"
                 onClick={() => void signOutAdmin()}

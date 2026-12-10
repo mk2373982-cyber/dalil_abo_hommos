@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  signInAnonymously,
   signInWithPopup,
   signOut,
   type User,
@@ -79,15 +80,20 @@ export function handleFirestoreError(
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid ?? null,
+      email: auth.currentUser?.email ?? null,
       emailVerified: auth.currentUser?.emailVerified ?? null,
       isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      tenantId: auth.currentUser?.tenantId ?? null,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
     },
     operationType,
     path,
   };
-  if (import.meta.env.DEV) {
-    console.error('Firestore Error:', operationType, path, errInfo.error);
-  }
+  console.error('Firestore Error:', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -98,6 +104,30 @@ export function logFirestoreListenerError(
 ): void {
   const message = error instanceof Error ? error.message : String(error);
   console.warn(`[Firestore:${operationType}] ${path || 'unknown'}: ${message}`);
+}
+
+let pendingAnonymousSignIn: Promise<User> | null = null;
+
+/**
+ * Ensures there is an active Firebase Auth session (signing in anonymously for
+ * zero-login citizens when needed) before writing to Firestore.
+ */
+export async function ensureAnonymousSession(): Promise<User> {
+  if (auth.currentUser) {
+    return auth.currentUser;
+  }
+  if (!pendingAnonymousSignIn) {
+    pendingAnonymousSignIn = signInAnonymously(auth)
+      .then((cred) => cred.user)
+      .catch((error: unknown) => {
+        console.error('[Auth] Anonymous sign-in failed:', error);
+        throw error;
+      })
+      .finally(() => {
+        pendingAnonymousSignIn = null;
+      });
+  }
+  return pendingAnonymousSignIn;
 }
 
 export async function testConnection(): Promise<boolean> {

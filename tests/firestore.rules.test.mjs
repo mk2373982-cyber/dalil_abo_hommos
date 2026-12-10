@@ -648,6 +648,203 @@ try {
     citizenDb.doc('public_settings/main').update({ visitsCount: 102, uid: 'hijacked' })
   );
 
+  // =========================================================================
+  // 6. Citizen Submissions: Anonymous Auth Create, Strict Validation, Privacy & Rate Limit
+  // =========================================================================
+  const SUB_VALID_ID = 'TRK-VALID-SUBMISSION-01';
+  const SUB_ANON_ID = 'TRK-ANON-SUBMISSION-001';
+  const SUB_APPROVED_ID = 'TRK-APPROVE-ESCALATE1';
+  const SUB_VERIFIED_ID = 'TRK-VERIFY-ESCALATE-1';
+  const SUB_MISSING_HOURS_ID = 'TRK-MISSING-HOURS-001';
+  const SUB_BURST_ID = 'TRK-BURST-RATE-LIMIT1';
+
+  const anonCitizenCtx = testEnv.authenticatedContext('anon-citizen-uid', {
+    firebase: { sign_in_provider: 'anonymous' },
+  });
+  const anonCitizenDb = anonCitizenCtx.firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().doc('admins/super-admin-uid').set({
+      uid: 'super-admin-uid',
+      email: 'super@test.local',
+      role: 'super_admin',
+      active: true,
+    });
+  });
+  const superAdminDb = testEnv
+    .authenticatedContext('super-admin-uid', { email: 'super@test.local' })
+    .firestore();
+
+  const validSuggestPayload = {
+    name: 'مطعم النيل',
+    categorySlug: 'restaurants',
+    area: 'شارع المحطة',
+    address: 'بجوار محطة القطار',
+    phone: '01012345678',
+    hours: 'يومياً 10 ص - 12 م',
+    description: 'مطعم مأكولات شرقية ومشويات طازجة يومياً',
+    imageUrl: 'https://res.cloudinary.com/demo/image/upload/v1/sample.webp',
+  };
+
+  // Unauthenticated visitor CANNOT create a submission -> FAILS
+  await assertFails(
+    anonDb.doc(`submissions/${SUB_ANON_ID}`).set({
+      id: SUB_ANON_ID,
+      trackingToken: SUB_ANON_ID,
+      type: 'suggest_place',
+      title: 'اقتراح إضافة: مطعم',
+      submitterName: 'زائر',
+      submitterPhone: '01012345678',
+      submitterUid: 'anon-citizen-uid',
+      payload: validSuggestPayload,
+      status: 'received',
+    })
+  );
+
+  // Anonymous signed-in visitor CAN create valid suggest_place atomically with submission_limits -> SUCCEEDS
+  const { serverTimestamp } = await import('firebase/firestore');
+  await assertSucceeds(
+    anonCitizenDb.runTransaction(async (tx) => {
+      tx.set(anonCitizenDb.doc('submission_limits/anon-citizen-uid'), {
+        uid: 'anon-citizen-uid',
+        lastSubmittedAt: serverTimestamp(),
+        windowStartAt: serverTimestamp(),
+        windowCount: 1,
+      });
+      tx.set(anonCitizenDb.doc(`submissions/${SUB_VALID_ID}`), {
+        id: SUB_VALID_ID,
+        trackingToken: SUB_VALID_ID,
+        type: 'suggest_place',
+        title: 'اقتراح إضافة: مطعم النيل',
+        submitterName: 'محمود علي',
+        submitterPhone: '01012345678',
+        submitterUid: 'anon-citizen-uid',
+        payload: validSuggestPayload,
+        status: 'received',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    })
+  );
+
+  // Immediate burst 2nd submission (< 15s) -> FAILS
+  await assertFails(
+    anonCitizenDb.runTransaction(async (tx) => {
+      tx.update(anonCitizenDb.doc('submission_limits/anon-citizen-uid'), {
+        lastSubmittedAt: serverTimestamp(),
+        windowCount: 2,
+      });
+      tx.set(anonCitizenDb.doc(`submissions/${SUB_BURST_ID}`), {
+        id: SUB_BURST_ID,
+        trackingToken: SUB_BURST_ID,
+        type: 'suggest_place',
+        title: 'اقتراح سبام سريع',
+        submitterName: 'محمود علي',
+        submitterPhone: '01012345678',
+        submitterUid: 'anon-citizen-uid',
+        payload: validSuggestPayload,
+        status: 'received',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    })
+  );
+
+  // Forging status: 'approved' -> FAILS
+  await assertFails(
+    citizenDb.runTransaction(async (tx) => {
+      tx.set(citizenDb.doc('submission_limits/citizen-uid'), {
+        uid: 'citizen-uid',
+        lastSubmittedAt: serverTimestamp(),
+        windowStartAt: serverTimestamp(),
+        windowCount: 1,
+      });
+      tx.set(citizenDb.doc(`submissions/${SUB_APPROVED_ID}`), {
+        id: SUB_APPROVED_ID,
+        trackingToken: SUB_APPROVED_ID,
+        type: 'suggest_place',
+        title: 'نشاط مزور الحالة',
+        submitterName: 'مخترق',
+        submitterPhone: '01012345678',
+        submitterUid: 'citizen-uid',
+        payload: validSuggestPayload,
+        status: 'approved',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    })
+  );
+
+  // Smuggling isVerified: true -> FAILS
+  await assertFails(
+    citizenDb.runTransaction(async (tx) => {
+      tx.set(citizenDb.doc('submission_limits/citizen-uid'), {
+        uid: 'citizen-uid',
+        lastSubmittedAt: serverTimestamp(),
+        windowStartAt: serverTimestamp(),
+        windowCount: 1,
+      });
+      tx.set(citizenDb.doc(`submissions/${SUB_VERIFIED_ID}`), {
+        id: SUB_VERIFIED_ID,
+        trackingToken: SUB_VERIFIED_ID,
+        type: 'suggest_place',
+        title: 'نشاط موثق مزور',
+        submitterName: 'مخترق',
+        submitterPhone: '01012345678',
+        submitterUid: 'citizen-uid',
+        payload: validSuggestPayload,
+        status: 'received',
+        isVerified: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    })
+  );
+
+  // Missing required suggest_place payload field (hours) -> FAILS
+  const { hours: _omitHours, ...payloadWithoutHours } = validSuggestPayload;
+  await assertFails(
+    citizenDb.runTransaction(async (tx) => {
+      tx.set(citizenDb.doc('submission_limits/citizen-uid'), {
+        uid: 'citizen-uid',
+        lastSubmittedAt: serverTimestamp(),
+        windowStartAt: serverTimestamp(),
+        windowCount: 1,
+      });
+      tx.set(citizenDb.doc(`submissions/${SUB_MISSING_HOURS_ID}`), {
+        id: SUB_MISSING_HOURS_ID,
+        trackingToken: SUB_MISSING_HOURS_ID,
+        type: 'suggest_place',
+        title: 'نشاط ناقص المواعيد',
+        submitterName: 'عميل',
+        submitterPhone: '01012345678',
+        submitterUid: 'citizen-uid',
+        payload: payloadWithoutHours,
+        status: 'received',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    })
+  );
+
+  // Non-admins CANNOT read, update, or delete submissions -> FAILS
+  await assertFails(anonDb.doc(`submissions/${SUB_VALID_ID}`).get());
+  await assertFails(anonCitizenDb.doc(`submissions/${SUB_VALID_ID}`).get());
+  await assertFails(citizenDb.doc(`submissions/${SUB_VALID_ID}`).get());
+  await assertFails(citizenDb.collection('submissions').limit(5).get());
+  await assertFails(anonCitizenDb.doc(`submissions/${SUB_VALID_ID}`).update({ status: 'approved' }));
+  await assertFails(anonCitizenDb.doc(`submissions/${SUB_VALID_ID}`).delete());
+
+  // Admin CAN read and update submission -> SUCCEEDS
+  await assertSucceeds(superAdminDb.doc(`submissions/${SUB_VALID_ID}`).get());
+  await assertSucceeds(
+    superAdminDb.doc(`submissions/${SUB_VALID_ID}`).update({
+      status: 'reviewing',
+      adminNote: 'قيد المراجعة',
+      updatedAt: serverTimestamp(),
+    })
+  );
+
   assert.ok(true);
   console.log('All Firestore security rules tests passed!');
 } finally {

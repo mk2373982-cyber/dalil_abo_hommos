@@ -50,6 +50,7 @@ import { matchesArabicQuery } from '../../lib/arabicSearch';
 import { findCategoryPresetBySlug, matchesCategorySlugOrMainName } from '../../lib/csvDirectory';
 import { evaluateOpenStatus } from '../../lib/workingHours';
 import { readCitizenProfile } from '../../lib/citizenProfile';
+import { mapCitizenWriteErrorToArabic } from '../../lib/submissionRateLimit';
 import type { Category } from '../../types';
 
 export const RealEstateListPage: React.FC = () => {
@@ -466,10 +467,10 @@ export const PropertyInspectionPage: React.FC = () => {
           preferredTime,
         },
       });
-      navigate(`/track/${sub.trackingToken}`);
+      navigate(`/track/${sub.trackingToken}`, { state: { localReceipt: sub } });
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'تعذر تسجيل طلب المعاينة حالياً، يرجى المحاولة مرة أخرى',
+        mapCitizenWriteErrorToArabic(err, 'تعذر تسجيل طلب المعاينة حالياً، يرجى المحاولة مرة أخرى'),
         'error'
       );
     } finally {
@@ -613,10 +614,10 @@ export const AgencyProfileAndAddPropertyPage: React.FC = () => {
           ...(propertyImageUrl.trim() ? { imageUrl: propertyImageUrl.trim() } : {}),
         },
       });
-      navigate(`/track/${sub.trackingToken}`);
+      navigate(`/track/${sub.trackingToken}`, { state: { localReceipt: sub } });
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'تعذر إرسال إعلان العقار حالياً، يرجى المحاولة مرة أخرى',
+        mapCitizenWriteErrorToArabic(err, 'تعذر إرسال إعلان العقار حالياً، يرجى المحاولة مرة أخرى'),
         'error'
       );
     } finally {

@@ -42,6 +42,7 @@ import {
 import { ABU_HOMS_AREAS } from '../../data/seedData';
 import { buildWhatsAppUrl, validateEgyptPhone } from '../../lib/formatters';
 import { readCitizenProfile } from '../../lib/citizenProfile';
+import { mapCitizenWriteErrorToArabic } from '../../lib/submissionRateLimit';
 import type { DeliveryRide } from '../../types';
 
 export const HeroesListPage: React.FC = () => {
@@ -235,10 +236,10 @@ export const HeroProfilePage: React.FC = () => {
         payload: { heroName: hero.name, details },
       });
       setShowRequest(false);
-      navigate(`/track/${sub.trackingToken}`);
+      navigate(`/track/${sub.trackingToken}`, { state: { localReceipt: sub } });
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'تعذر إرسال الطلب حالياً، يرجى المحاولة مرة أخرى',
+        mapCitizenWriteErrorToArabic(err, 'تعذر إرسال الطلب حالياً، يرجى المحاولة مرة أخرى'),
         'error'
       );
     } finally {
@@ -495,7 +496,7 @@ export const DeliveryRequestPage: React.FC = () => {
       navigate(`/delivery/tracking/${ride.id}`);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'تعذر إرسال طلب التوصيل حالياً، يرجى المحاولة مرة أخرى',
+        mapCitizenWriteErrorToArabic(err, 'تعذر إرسال طلب التوصيل حالياً، يرجى المحاولة مرة أخرى'),
         'error'
       );
     } finally {

@@ -36,7 +36,17 @@ import {
 } from '../orderPricing';
 import { findZoneForText, formatDistanceKm, haversineKm } from '../abuhomsGeo';
 import { buildMerchantWhatsAppReport, computePlacePerformance } from '../merchantReport';
-import type { AnalyticsEvent, Place, PromoFilter, WeeklySchedule } from '../../types';
+import {
+  checkSubmissionRateLimit,
+  FriendlySubmissionError,
+  mapCitizenWriteErrorToArabic,
+  readLocalSubmissionReceipt,
+  recordSubmissionTimestamp,
+  saveLocalSubmissionReceipt,
+  SUBMISSION_MAX_PER_WINDOW,
+  SUBMISSION_WINDOW_MS,
+} from '../submissionRateLimit';
+import type { AnalyticsEvent, Place, PromoFilter, Submission, WeeklySchedule } from '../../types';
 
 describe('generateSecureToken', () => {
   it('produces URL-safe unguessable tokens fitting Firestore ID constraints', () => {
@@ -871,5 +881,99 @@ describe('workingHours exact boundary & holiday checks', () => {
     );
   });
 });
+
+describe('submissionRateLimit & safe Arabic error mapping', () => {
+  it('enforces max 2 submissions per 10-minute sliding window and 15s burst cooldown', () => {
+    const map = new Map<string, string>();
+    const store = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+    };
+    const t0 = 1_700_000_000_000;
+
+    assert.equal(checkSubmissionRateLimit(t0, store).allowed, true);
+    recordSubmissionTimestamp(t0, store);
+
+    // 5 seconds later -> blocked by burst cooldown
+    const burst = checkSubmissionRateLimit(t0 + 5_000, store);
+    assert.equal(burst.allowed, false);
+    assert.equal(burst.reason, 'burst_cooldown');
+
+    // 20 seconds later -> allowed for 2nd submission
+    const secondCheck = checkSubmissionRateLimit(t0 + 20_000, store);
+    assert.equal(secondCheck.allowed, true);
+    assert.equal(secondCheck.countInWindow, 1);
+    recordSubmissionTimestamp(t0 + 20_000, store);
+
+    // 3rd submission within 10 minutes -> blocked by window limit
+    const thirdCheck = checkSubmissionRateLimit(t0 + 60_000, store);
+    assert.equal(thirdCheck.allowed, false);
+    assert.equal(thirdCheck.reason, 'window_limit');
+    assert.equal(thirdCheck.countInWindow, SUBMISSION_MAX_PER_WINDOW);
+    assert.ok(thirdCheck.message && thirdCheck.message.includes('10 دقائق'));
+
+    // After 10 minutes from first submission -> allowed again
+    const afterWindow = checkSubmissionRateLimit(t0 + SUBMISSION_WINDOW_MS + 1_000, store);
+    assert.equal(afterWindow.allowed, true);
+    assert.equal(afterWindow.countInWindow, 1);
+  });
+
+  it('stores and retrieves local submission receipts cleanly', () => {
+    const map = new Map<string, string>();
+    const store = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v);
+      },
+    };
+    const sub: Submission = {
+      id: 'TRK-TEST00000000000001',
+      trackingToken: 'TRK-TEST00000000000001',
+      type: 'suggest_place',
+      title: 'اقتراح إضافة: مطعم الخير',
+      submitterName: 'أحمد',
+      submitterPhone: '01012345678',
+      status: 'received',
+    };
+    saveLocalSubmissionReceipt(sub, store);
+    const loaded = readLocalSubmissionReceipt('TRK-TEST00000000000001', store);
+    assert.ok(loaded);
+    assert.equal(loaded.title, 'اقتراح إضافة: مطعم الخير');
+    assert.equal(readLocalSubmissionReceipt('TRK-UNKNOWN', store), null);
+  });
+
+  it('masks raw Firestore permission JSON errors while preserving FriendlySubmissionError', () => {
+    const origConsoleError = console.error;
+    console.error = () => undefined;
+    try {
+      const friendly = new FriendlySubmissionError('يرجى الانتظار 30 ثانية');
+      assert.equal(mapCitizenWriteErrorToArabic(friendly), 'يرجى الانتظار 30 ثانية');
+
+      const rawPermJson = new Error(
+        JSON.stringify({
+          error: 'Missing or insufficient permissions.',
+          operationType: 'create',
+          path: 'submissions/TRK-123',
+        })
+      );
+      const translated = mapCitizenWriteErrorToArabic(rawPermJson);
+      assert.equal(translated.includes('Missing or insufficient permissions'), false);
+      assert.equal(translated.includes('{'), false);
+      assert.ok(translated.includes('فشل إرسال الطلب'));
+
+      const anonDisabled = Object.assign(new Error('auth/operation-not-allowed'), {
+        code: 'auth/operation-not-allowed',
+      });
+      const authMsg = mapCitizenWriteErrorToArabic(anonDisabled);
+      assert.equal(authMsg.includes('auth/'), false);
+      assert.ok(authMsg.includes('المصادقة'));
+    } finally {
+      console.error = origConsoleError;
+    }
+  });
+});
+
 
 

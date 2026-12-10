@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { doc, getDoc } from 'firebase/firestore';
 import {
   AlertTriangle,
@@ -69,6 +69,11 @@ import {
   OffersFilterChipsBar,
 } from '../../lib/categoryFilters';
 import { usePageSeo } from '../../lib/shareCard';
+import {
+  checkSubmissionRateLimit,
+  mapCitizenWriteErrorToArabic,
+  readLocalSubmissionReceipt,
+} from '../../lib/submissionRateLimit';
 import { evaluateOpenStatus } from '../../lib/workingHours';
 import { uploadImageToCloudinary } from '../../utils/cloudinaryUpload';
 import type { Submission } from '../../types';
@@ -88,6 +93,12 @@ const SUBMISSION_STATUS_META: Record<
   { label: string; desc: string; badgeClass: string; icon: React.ComponentType<{ size?: number }> }
 > = {
   received: {
+    label: 'تم الاستلام',
+    desc: 'وصل طلبك لإدارة دليل أبوحمص وجارٍ إدراجه في جدول المراجعة.',
+    badgeClass: 'bg-[#fef3c7] text-[#92400e]',
+    icon: Clock,
+  },
+  pending: {
     label: 'تم الاستلام',
     desc: 'وصل طلبك لإدارة دليل أبوحمص وجارٍ إدراجه في جدول المراجعة.',
     badgeClass: 'bg-[#fef3c7] text-[#92400e]',
@@ -1077,7 +1088,8 @@ export const FavoritesPage: React.FC = () => {
 export const TrackRequestPage: React.FC = () => {
   const { secureToken } = useParams<{ secureToken?: string }>();
   const navigate = useNavigate();
-  const { submissions, settings, showToast } = useApp();
+  const location = useLocation();
+  const { submissions, settings, isAdmin, showToast } = useApp();
   usePageSeo('متابعة حالة الطلب', 'استعلم لحظياً عن حالة طلب إضافة مكان أو تصحيح بيانات أو إعلان في دليل أبوحمص.');
 
   const [inputToken, setInputToken] = useState(secureToken || '');
@@ -1107,12 +1119,34 @@ export const TrackRequestPage: React.FC = () => {
       setLoading(true);
       setNotFound(false);
 
-      const localMatch = submissions.find(
+      const adminMatch = submissions.find(
         (s) => s.trackingToken === clean || s.id === clean
       );
-      if (localMatch) {
+      if (adminMatch) {
         if (!cancelled) {
-          setRecord(localMatch);
+          setRecord(adminMatch);
+          setLoading(false);
+        }
+        return;
+      }
+
+      const routeState = location.state as { localReceipt?: Submission } | null;
+      const stateReceipt =
+        routeState?.localReceipt &&
+        (routeState.localReceipt.trackingToken === clean || routeState.localReceipt.id === clean)
+          ? routeState.localReceipt
+          : null;
+      const localReceipt = stateReceipt || readLocalSubmissionReceipt(clean);
+
+      if (!isAdmin) {
+        if (!cancelled) {
+          if (localReceipt) {
+            setRecord(localReceipt);
+            setNotFound(false);
+          } else {
+            setRecord(null);
+            setNotFound(true);
+          }
           setLoading(false);
         }
         return;
@@ -1122,17 +1156,37 @@ export const TrackRequestPage: React.FC = () => {
         const snap = await getDoc(doc(db, 'submissions', clean));
         if (!cancelled) {
           if (snap.exists()) {
-            setRecord({ id: snap.id, ...(snap.data() as Omit<Submission, 'id'>) });
+            const raw = snap.data() as Record<string, unknown>;
+            const normalizeTs = (val: unknown): string | undefined => {
+              if (typeof val === 'string') return val;
+              if (
+                val &&
+                typeof val === 'object' &&
+                'toDate' in val &&
+                typeof (val as { toDate: () => Date }).toDate === 'function'
+              ) {
+                return (val as { toDate: () => Date }).toDate().toISOString();
+              }
+              return undefined;
+            };
+            setRecord({
+              ...(raw as unknown as Omit<Submission, 'id'>),
+              id: snap.id,
+              createdAt: normalizeTs(raw.createdAt),
+              updatedAt: normalizeTs(raw.updatedAt),
+              reviewedAt: normalizeTs(raw.reviewedAt),
+            });
             setNotFound(false);
           } else {
             setRecord(null);
             setNotFound(true);
           }
         }
-      } catch {
+      } catch (err) {
+        console.error('[TrackRequestPage] Lookup failed:', err);
         if (!cancelled) {
-          setRecord(null);
-          setNotFound(true);
+          setRecord(localReceipt);
+          setNotFound(!localReceipt);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -1143,7 +1197,7 @@ export const TrackRequestPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [secureToken, submissions]);
+  }, [secureToken, submissions, isAdmin, location.state]);
 
   const handleLookup = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1233,11 +1287,26 @@ export const TrackRequestPage: React.FC = () => {
           <AnimatedEmptyState>
             <div className="bg-white border border-[#e4ece7] rounded-3xl p-8 text-center space-y-3 shadow-civic-1">
               <AlertTriangle size={34} className="mx-auto text-[#ba1a1a]" />
-              <h2 className="text-base font-bold text-[#181c1c]">لم نجد طلباً بهذا الكود</h2>
+              <h2 className="text-base font-bold text-[#181c1c]">تفاصيل الطلب غير متاحة على هذا الجهاز</h2>
               <p className="text-xs text-[#404942] max-w-sm mx-auto leading-relaxed">
-                تأكد من نسخ كود المتابعة كاملاً كما ظهر لك بعد إرسال الطلب، أو تواصل مع فريق الدعم
-                عبر واتساب.
+                حمايةً لخصوصية أرقام هواتف مقدمي الطلبات، تقتصر قراءة الطلبات من الخادم على فريق
+                المراجعة فقط. إذا أرسلت الطلب من جهاز آخر، يمكنك الاستفسار عن حالته عبر واتساب
+                الإدارة باستخدام كود المتابعة.
               </p>
+              {(settings.supportWhatsapp || settings.supportPhone) && (
+                <a
+                  href={buildWhatsAppUrl(
+                    settings.supportWhatsapp || settings.supportPhone,
+                    `السلام عليكم إدارة دليل أبوحمص، أستفسر عن حالة الطلب رقم: ${secureToken || inputToken}`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] px-4 rounded-2xl bg-[#e6f4ec] text-[#003820] text-xs font-bold inline-flex items-center gap-2"
+                >
+                  <MessageCircle size={15} />
+                  استفسار عبر واتساب الإدارة
+                </a>
+              )}
             </div>
           </AnimatedEmptyState>
         )}
@@ -1482,6 +1551,8 @@ export const SuggestPlacePage: React.FC = () => {
 
   const [submitterName, setSubmitterName] = useState(savedProfile.name || '');
   const [submitterPhone, setSubmitterPhone] = useState(savedProfile.phone || '');
+  const [honeypotWebsite, setHoneypotWebsite] = useState('');
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const selectedCategoryObj = useMemo(
@@ -1543,9 +1614,30 @@ export const SuggestPlacePage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitError(null);
+
+    // Anti-bot Honeypot check: silent abort without touching Firestore
+    if (honeypotWebsite.trim().length > 0) {
+      console.warn('[AntiSpam] Honeypot field triggered on SuggestPlacePage.');
+      return;
+    }
+
+    const reportFormError = (msg: string) => {
+      setSubmitError(msg);
+      showToast(msg, 'error');
+    };
 
     if (isUploadingAnyImage) {
       showToast('يرجى الانتظار حتى انتهاء رفع الصورة أولاً', 'info');
+      return;
+    }
+
+    const rateCheck = checkSubmissionRateLimit();
+    if (!rateCheck.allowed) {
+      reportFormError(
+        rateCheck.message || 'تم تجاوز الحد المسموح مؤقتاً، حاول مرة أخرى بعد قليل.'
+      );
       return;
     }
 
@@ -1555,63 +1647,62 @@ export const SuggestPlacePage: React.FC = () => {
       address.trim().length < 2 ||
       submitterName.trim().length < 2
     ) {
-      showToast('يرجى استكمال اسم النشاط والمنطقة/القرية والعنوان التفصيلي واسمك بشكل صحيح', 'error');
+      reportFormError('يرجى استكمال اسم النشاط والمنطقة/القرية والعنوان التفصيلي واسمك بشكل صحيح');
       return;
     }
 
     const mapsCheck = parseGoogleMapsInput(mapsUrl);
     if (!mapsCheck.valid) {
-      showToast(mapsCheck.error || 'رابط خرائط جوجل غير صالح', 'error');
+      reportFormError(mapsCheck.error || 'رابط خرائط جوجل غير صالح');
       return;
     }
 
     if (!imageUrl) {
-      showToast('رفع صورة واضحة للمكان أو اللوجو إلزامي لقبول الطلب', 'error');
+      reportFormError('رفع صورة واضحة للمكان أو اللوجو إلزامي لقبول الطلب');
       return;
     }
 
     const mainImageCheck = validateImageUrl(imageUrl);
     if (!mainImageCheck.valid) {
-      showToast(mainImageCheck.error || 'رابط الصورة غير صالح', 'error');
+      reportFormError(mainImageCheck.error || 'رابط الصورة غير صالح');
       return;
     }
     const menuImageCheck = validateImageUrl(menuImageUrl);
     if (!menuImageCheck.valid) {
-      showToast(menuImageCheck.error || 'رابط صورة المينيو غير صالح', 'error');
+      reportFormError(menuImageCheck.error || 'رابط صورة المينيو غير صالح');
       return;
     }
 
     if (description.trim().length < 10) {
-      showToast('يرجى كتابة وصف واضح للنشاط (10 أحرف على الأقل)', 'error');
+      reportFormError('يرجى كتابة وصف واضح للنشاط (10 أحرف على الأقل)');
       return;
     }
 
     if (hours.trim().length < 3) {
-      showToast('يرجى كتابة مواعيد العمل بشكل واضح', 'error');
+      reportFormError('يرجى كتابة مواعيد العمل بشكل واضح');
       return;
     }
 
     if (isMedical && specialty.trim().length < 2) {
-      showToast('للعيادات والمراكز الطبية: يرجى كتابة التخصص الطبي الدقيق', 'error');
+      reportFormError('للعيادات والمراكز الطبية: يرجى كتابة التخصص الطبي الدقيق');
       return;
     }
 
     if (isHero && specialty.trim().length < 2) {
-      showToast('لقسم الحرف والمكافحين: يرجى كتابة المهنة أو الحرفة بشكل واضح', 'error');
+      reportFormError('لقسم الحرف والمكافحين: يرجى كتابة المهنة أو الحرفة بشكل واضح');
       return;
     }
 
     if (isRestaurant && !menuImageUrl && menuText.trim().length < 5) {
-      showToast(
-        'للمطاعم والكافيهات: يرجى رفع صورة المينيو أو كتابة الأصناف والأسعار لقبول الطلب',
-        'error'
+      reportFormError(
+        'للمطاعم والكافيهات: يرجى رفع صورة المينيو أو كتابة الأصناف والأسعار لقبول الطلب'
       );
       return;
     }
 
     const placePhoneCheck = validateEgyptPhone(phone, { allowLandline: true });
     if (!placePhoneCheck.valid) {
-      showToast(placePhoneCheck.error || 'رقم هاتف النشاط غير صالح', 'error');
+      reportFormError(placePhoneCheck.error || 'رقم هاتف النشاط غير صالح');
       return;
     }
 
@@ -1619,7 +1710,7 @@ export const SuggestPlacePage: React.FC = () => {
     if (whatsapp.trim()) {
       const waCheck = validateEgyptPhone(whatsapp, { allowLandline: false });
       if (!waCheck.valid) {
-        showToast(waCheck.error || 'رقم الواتساب غير صالح', 'error');
+        reportFormError(waCheck.error || 'رقم الواتساب غير صالح');
         return;
       }
       normalizedWhatsapp = waCheck.displayLocal;
@@ -1628,7 +1719,7 @@ export const SuggestPlacePage: React.FC = () => {
     const effectiveSubmitterPhone = (submitterPhone || phone).trim();
     const submitterPhoneCheck = validateEgyptPhone(effectiveSubmitterPhone, { allowLandline: true });
     if (!submitterPhoneCheck.valid) {
-      showToast(submitterPhoneCheck.error || 'رقم هاتفك للتأكيد غير صالح', 'error');
+      reportFormError(submitterPhoneCheck.error || 'رقم هاتفك للتأكيد غير صالح');
       return;
     }
 
@@ -1681,14 +1772,14 @@ export const SuggestPlacePage: React.FC = () => {
       });
 
       showToast('تم إرسال طلب إضافة النشاط بنجاح، يمكنك متابعة حالته الآن', 'success');
-      navigate(`/track/${sub.trackingToken}`);
+      navigate(`/track/${sub.trackingToken}`, { state: { localReceipt: sub } });
     } catch (err) {
-      showToast(
-        err instanceof Error
-          ? err.message
-          : 'تعذر إرسال الطلب حالياً، يرجى التحقق من البيانات والمحاولة مرة أخرى',
-        'error'
+      const friendlyMsg = mapCitizenWriteErrorToArabic(
+        err,
+        'فشل إرسال الطلب بسبب صلاحيات الحفظ أو تجاوز الحد المسموح، حاول مرة أخرى بعد قليل.'
       );
+      setSubmitError(friendlyMsg);
+      showToast(friendlyMsg, 'error');
     } finally {
       setSubmitting(false);
     }
@@ -1701,6 +1792,22 @@ export const SuggestPlacePage: React.FC = () => {
       backTo="/more"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Hidden Honeypot field to trap automated bots */}
+        <div
+          aria-hidden="true"
+          className="absolute -left-[9999px] top-auto w-px h-px overflow-hidden opacity-0 pointer-events-none"
+        >
+          <label htmlFor="suggest-place-website-hp">الموقع الإلكتروني</label>
+          <input
+            id="suggest-place-website-hp"
+            type="text"
+            name="website"
+            tabIndex={-1}
+            autoComplete="off"
+            value={honeypotWebsite}
+            onChange={(e) => setHoneypotWebsite(e.target.value)}
+          />
+        </div>
         <FadeInUp delay={0.02}>
           <div className="bg-[#fef3c7] border border-[#f59e0b]/45 rounded-3xl p-4 text-xs text-[#78350f] leading-relaxed flex items-start gap-2.5">
             <AlertTriangle size={18} className="shrink-0 mt-0.5 text-[#b45309]" />
@@ -2144,6 +2251,16 @@ export const SuggestPlacePage: React.FC = () => {
           </div>
         </FadeInUp>
 
+        {submitError && (
+          <div
+            role="alert"
+            className="p-4 rounded-2xl bg-[#ffdad6] border border-[#ffb4ab] text-[#93000a] text-xs font-bold leading-relaxed flex items-start gap-2.5"
+          >
+            <AlertTriangle size={18} className="shrink-0 mt-0.5" />
+            <span>{submitError}</span>
+          </div>
+        )}
+
         <FadeInUp delay={0.18}>
           <button
             type="submit"
@@ -2282,10 +2399,10 @@ export const ReportPlacePage: React.FC = () => {
         previousData: Object.keys(previousData).length > 0 ? previousData : undefined,
       });
       showToast('شكراً لمساهمتك! تم إرسال طلب التحديث للمراجعة', 'success');
-      navigate(`/track/${sub.trackingToken}`);
+      navigate(`/track/${sub.trackingToken}`, { state: { localReceipt: sub } });
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'تعذر إرسال البلاغ حالياً، حاول مرة أخرى',
+        mapCitizenWriteErrorToArabic(err, 'تعذر إرسال البلاغ حالياً، حاول مرة أخرى بعد قليل.'),
         'error'
       );
     } finally {
@@ -2482,10 +2599,10 @@ export const AdvertisePage: React.FC = () => {
         },
       });
       showToast('تم استلام طلب الإعلان بنجاح وسنتواصل معك قريباً', 'success');
-      navigate(`/track/${sub.trackingToken}`);
+      navigate(`/track/${sub.trackingToken}`, { state: { localReceipt: sub } });
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'تعذر إرسال طلب الإعلان حالياً',
+        mapCitizenWriteErrorToArabic(err, 'تعذر إرسال طلب الإعلان حالياً، حاول مرة أخرى بعد قليل.'),
         'error'
       );
     } finally {

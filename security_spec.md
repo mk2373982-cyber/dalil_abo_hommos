@@ -10,7 +10,7 @@
 | `partner` (`clinic`) | Public Read | Read/Write **ONLY** `doctorId in managedPlaceIds` | Denied | Denied | Denied | Denied | Self `get` only |
 | `partner` (`restaurant`) | Public Read | Denied | Read/Update **ONLY** `restaurantId in managedPlaceIds` (`new→preparing→ready\|cancelled`) | Denied | Denied | Denied | Self `get` only |
 | `partner` (`captain`) | Public Read | Denied | Read `ready` or `captainUid==uid`; atomic claim `ready→on_the_way`; complete `on_the_way→delivered` | Read `pending` or `captainUid==uid`; atomic claim `pending→accepted`; advance own ride | Denied | Denied | Self `get` only |
-| Public Citizen | Read | Public queue board; atomic booking when `status=='open'` + linked ticket; token `get` | Authoritative catalog-verified `create`; token `get` | `create` (`pending`); token `get` | `create` (`received`); token `get` | Denied | Denied |
+| Public Citizen | Read | Public queue board; atomic booking when `status=='open'` + linked ticket; token `get` | Authoritative catalog-verified `create`; token `get` | `create` (`pending`); token `get` | `create` (`received`/`pending`, Anonymous Auth + per-UID rate limit); `read`/`update`/`delete` Denied | Denied | Denied |
 
 ## 2. Threat Payloads & Enforced Defenses
 

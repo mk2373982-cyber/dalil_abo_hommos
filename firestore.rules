@@ -566,10 +566,45 @@ service cloud.firestore {
         && validOptStr(data, 'updatedAt', 40);
     }
 
+    function validOptTsOrStr(data, field, maxLen) {
+      return !(field in data)
+        || data[field] is timestamp
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidSuggestPlacePayload(p) {
+      return p is map
+        && p.keys().hasAll([
+          'name', 'categorySlug', 'area', 'address', 'phone', 'hours', 'description', 'imageUrl'
+        ])
+        && p.keys().hasOnly([
+          'name', 'categorySlug', 'area', 'address', 'phone', 'hours',
+          'description', 'imageUrl', 'mapsUrl', 'lat', 'lng', 'whatsapp',
+          'specialty', 'consultationFee', 'deliveryFee', 'menuText', 'menuImageUrl'
+        ])
+        && validStr(p.name, 2, 160)
+        && validStr(p.categorySlug, 2, 80)
+        && validStr(p.area, 2, 120)
+        && validStr(p.address, 2, 300)
+        && validStr(p.phone, 6, 40)
+        && validStr(p.hours, 3, 300)
+        && validStr(p.description, 10, 1500)
+        && validStr(p.imageUrl, 8, 1200)
+        && validOptStr(p, 'mapsUrl', 1200)
+        && validOptNum(p, 'lat', -90, 90)
+        && validOptNum(p, 'lng', -180, 180)
+        && validOptStr(p, 'whatsapp', 40)
+        && validOptStr(p, 'specialty', 200)
+        && (!('consultationFee' in p) || validStr(p.consultationFee, 0, 40) || (p.consultationFee is number && p.consultationFee >= 0 && p.consultationFee <= 50000))
+        && validOptStr(p, 'deliveryFee', 120)
+        && validOptStr(p, 'menuText', 3000)
+        && validOptStr(p, 'menuImageUrl', 1200);
+    }
+
     function isValidSubmission(data) {
       return data.keys().hasOnly([
           'id', 'trackingToken', 'type', 'targetPlaceId', 'title',
-          'submitterName', 'submitterPhone', 'payload', 'previousData',
+          'submitterName', 'submitterPhone', 'submitterUid', 'payload', 'previousData',
           'status', 'adminNote', 'applied', 'appliedChanges', 'publishedTargetId',
           'reviewedBy', 'reviewedByUid', 'reviewedAt', 'createdAt', 'updatedAt'
         ])
@@ -582,7 +617,8 @@ service cloud.firestore {
         && validStr(data.title, 2, 200)
         && validStr(data.submitterName, 2, 120)
         && validStr(data.submitterPhone, 6, 40)
-        && data.status in ['received', 'reviewing', 'approved', 'rejected', 'expired']
+        && validOptStr(data, 'submitterUid', 128)
+        && data.status in ['received', 'pending', 'reviewing', 'approved', 'rejected', 'expired']
         && validOptStr(data, 'targetPlaceId', 100)
         && validOptMap(data, 'payload', 30)
         && validOptMap(data, 'previousData', 30)
@@ -592,9 +628,20 @@ service cloud.firestore {
         && validOptStr(data, 'publishedTargetId', 100)
         && validOptStr(data, 'reviewedBy', 160)
         && validOptStr(data, 'reviewedByUid', 128)
-        && validOptStr(data, 'reviewedAt', 40)
-        && validOptStr(data, 'createdAt', 40)
-        && validOptStr(data, 'updatedAt', 40);
+        && validOptTsOrStr(data, 'reviewedAt', 40)
+        && validOptTsOrStr(data, 'createdAt', 40)
+        && validOptTsOrStr(data, 'updatedAt', 40);
+    }
+
+    function isValidSubmissionLimit(data, uid) {
+      return data.keys().hasAll(['uid', 'lastSubmittedAt', 'windowStartAt', 'windowCount'])
+        && data.keys().hasOnly(['uid', 'lastSubmittedAt', 'windowStartAt', 'windowCount'])
+        && data.uid == uid
+        && data.lastSubmittedAt is timestamp
+        && data.windowStartAt is timestamp
+        && data.windowCount is int
+        && data.windowCount >= 1
+        && data.windowCount <= 3;
     }
 
     function isValidWhatsappQueue(data) {
@@ -964,24 +1011,65 @@ service cloud.firestore {
       allow delete: if isAdminWriter();
     }
 
-    // 8. Citizen Submissions
+    // 8. Citizen Submissions (Anonymous-Auth bound, serverTimestamp, strict validation, admin-only read/update/delete)
     match /submissions/{token} {
-      allow get: if isAdminPanelReader() || isStrongToken(token);
-      allow list: if isAdminPanelReader();
+      allow get, list: if isAdminPanelReader();
       allow create: if isSignedIn() && isValidSubmission(incoming())
         && incoming().id == token
         && incoming().trackingToken == token
         && isStrongToken(token)
-        && incoming().status == 'received'
+        && incoming().submitterUid == request.auth.uid
+        && incoming().status in ['received', 'pending']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !('adminNote' in incoming())
         && !('applied' in incoming())
+        && !('appliedChanges' in incoming())
         && !('publishedTargetId' in incoming())
-        && !('reviewedByUid' in incoming());
+        && !('reviewedBy' in incoming())
+        && !('reviewedByUid' in incoming())
+        && !('reviewedAt' in incoming())
+        && (incoming().type != 'suggest_place' || (('payload' in incoming()) && isValidSuggestPlacePayload(incoming().payload)))
+        && existsAfter(/databases/$(database)/documents/submission_limits/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/submission_limits/$(request.auth.uid)).data.lastSubmittedAt == request.time;
       allow update: if isAdminWriter()
         && isValidSubmission(incoming())
         && incoming().id == existing().id
         && incoming().trackingToken == existing().trackingToken
-        && incoming().type == existing().type;
+        && incoming().type == existing().type
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && (!('submitterUid' in existing()) || incoming().submitterUid == existing().submitterUid);
       allow delete: if isAdminWriter();
+    }
+
+    // 8b. Per-UID Submission Rate Limiting Tracker (max 3 per 10 minutes + 15s burst cooldown)
+    match /submission_limits/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidSubmissionLimit(incoming(), uid)
+        && incoming().lastSubmittedAt == request.time
+        && incoming().windowStartAt == request.time
+        && incoming().windowCount == 1;
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidSubmissionLimit(incoming(), uid)
+        && incoming().lastSubmittedAt == request.time
+        && (
+          (
+            request.time > existing().windowStartAt + duration.value(10, 'm')
+            && incoming().windowStartAt == request.time
+            && incoming().windowCount == 1
+          )
+          || (
+            incoming().windowStartAt == existing().windowStartAt
+            && incoming().windowCount == existing().windowCount + 1
+            && incoming().windowCount <= 3
+            && request.time >= existing().lastSubmittedAt + duration.value(15, 's')
+          )
+        );
+      allow delete: if false;
     }
 
     // 9. WhatsApp Notification Queue

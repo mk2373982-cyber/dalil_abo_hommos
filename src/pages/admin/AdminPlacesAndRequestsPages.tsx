@@ -1649,7 +1649,9 @@ export const AdminRequestsPage: React.FC = () => {
     () =>
       statusFilter === 'all'
         ? submissions
-        : submissions.filter((s) => s.status === statusFilter),
+        : statusFilter === 'received'
+          ? submissions.filter((s) => s.status === 'received' || s.status === 'pending')
+          : submissions.filter((s) => s.status === statusFilter),
     [submissions, statusFilter]
   );
 
@@ -1830,7 +1832,10 @@ export const AdminRequestsPage: React.FC = () => {
         <div className="flex flex-wrap gap-2">
           {[
             { id: 'all', label: `الكل (${submissions.length})` },
-            { id: 'received', label: `جديد (${submissions.filter((s) => s.status === 'received').length})` },
+            {
+              id: 'received',
+              label: `جديد (${submissions.filter((s) => s.status === 'received' || s.status === 'pending').length})`,
+            },
             { id: 'reviewing', label: `قيد المراجعة (${submissions.filter((s) => s.status === 'reviewing').length})` },
             { id: 'approved', label: `معتمد (${submissions.filter((s) => s.status === 'approved').length})` },
             { id: 'rejected', label: `مرفوض (${submissions.filter((s) => s.status === 'rejected').length})` },
@@ -1895,7 +1900,7 @@ export const AdminRequestsPage: React.FC = () => {
                                     : 'bg-[#fef3c7] text-[#92400e]'
                               }`}
                             >
-                              {sub.status === 'received'
+                              {sub.status === 'received' || sub.status === 'pending'
                                 ? 'جديد'
                                 : sub.status === 'reviewing'
                                   ? 'قيد المراجعة'
