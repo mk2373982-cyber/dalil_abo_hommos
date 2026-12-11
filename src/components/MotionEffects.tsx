@@ -47,7 +47,7 @@ export const PageTransition: React.FC<{
           ? { duration: 0 }
           : { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
       }
-      className={className}
+      className={`w-full min-w-0 max-w-full ${className}`}
     >
       {children}
     </motion.div>
@@ -71,7 +71,7 @@ export const FadeInUp: React.FC<{
   const computedDelay = delay !== undefined ? delay : Math.min(index * 0.045, 0.27);
 
   if (prefersReduced) {
-    return <div className={className}>{children}</div>;
+    return <div className={`w-full min-w-0 max-w-full ${className}`}>{children}</div>;
   }
 
   return (
@@ -85,7 +85,7 @@ export const FadeInUp: React.FC<{
         delay: computedDelay,
         ease: [0.16, 1, 0.3, 1],
       }}
-      className={className}
+      className={`w-full min-w-0 max-w-full ${className}`}
     >
       {children}
     </motion.div>

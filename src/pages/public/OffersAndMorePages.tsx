@@ -64,6 +64,7 @@ import {
   validateEgyptPhone,
   validateImageUrl,
 } from '../../lib/formatters';
+import { DynamicCategoryIcon } from '../../lib/icons';
 import {
   applyOfferFilterSelection,
   getEffectiveOfferFilters,
@@ -1818,12 +1819,9 @@ export const SuggestPlacePage: React.FC = () => {
       subtitle="ملف متكامل ومجاني 100% لأهالي وأنشطة أبوحمص"
       backTo="/more"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Hidden Honeypot field to trap automated bots */}
-        <div
-          aria-hidden="true"
-          className="absolute -left-[9999px] top-auto w-px h-px overflow-hidden opacity-0 pointer-events-none"
-        >
+      <form onSubmit={handleSubmit} className="w-full max-w-full overflow-x-hidden space-y-4">
+        {/* Hidden Honeypot field to trap automated bots (visually hidden without affecting RTL scrollWidth) */}
+        <div aria-hidden="true" className="sr-only">
           <label htmlFor="suggest-place-website-hp">الموقع الإلكتروني</label>
           <input
             id="suggest-place-website-hp"
@@ -1836,9 +1834,9 @@ export const SuggestPlacePage: React.FC = () => {
           />
         </div>
         <FadeInUp delay={0.02}>
-          <div className="bg-[#fef3c7] border border-[#f59e0b]/45 rounded-3xl p-4 text-xs text-[#78350f] leading-relaxed flex items-start gap-2.5">
+          <div className="w-full max-w-full min-w-0 bg-[#fef3c7] border border-[#f59e0b]/45 rounded-3xl p-4 text-xs text-[#78350f] leading-relaxed flex items-start gap-2.5">
             <AlertTriangle size={18} className="shrink-0 mt-0.5 text-[#b45309]" />
-            <div>
+            <div className="min-w-0 flex-1 break-words">
               <strong>تنبيه هام لقبول الطلب:</strong> دليل أبوحمص يعرض ملفاً متكاملاً لكل نشاط
               وليس مجرد اسم ورقم. يرجى استكمال الوصف ومواعيد العمل ورفع صورة واضحة للمكان أو
               اللوجو (مع المينيو للمطاعم والتخصص للعيادات والحرف)؛ <strong>الطلبات الناقصة قد لا تُقبل</strong>.
@@ -1848,10 +1846,10 @@ export const SuggestPlacePage: React.FC = () => {
 
         {/* 1. بيانات النشاط الأساسية */}
         <FadeInUp delay={0.06}>
-          <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-4">
+          <div className="w-full max-w-full min-w-0 bg-white border border-[#e4ece7] rounded-3xl p-4 sm:p-5 shadow-civic-1 space-y-4">
             <h2 className="text-sm font-bold text-[#003820]">1. بيانات النشاط الأساسية</h2>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-[#404942]">
+            <div className="space-y-1.5 min-w-0">
+              <label className="block text-xs font-semibold text-[#404942]">
                 اسم المحل أو العيادة أو الخدمة *
               </label>
               <input
@@ -1860,56 +1858,98 @@ export const SuggestPlacePage: React.FC = () => {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="مثال: عيادة د. محمد السعيد / مطعم البرنس"
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
+                className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-[#404942]">القسم *</label>
-                <select
-                  value={categorySlug}
-                  onChange={(e) => {
-                    userTouchedCategoryRef.current = true;
-                    setCategorySlug(e.target.value);
-                  }}
-                  className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
-                >
-                  {safeCategories.map((c) => (
-                    <option key={c.id || c.slug} value={c.slug}>
-                      {c.name || c.slug}
-                    </option>
-                  ))}
-                  {!safeCategories.some((c) => c.slug === categorySlug) && categorySlug && (
-                    <option value={categorySlug}>{categorySlug}</option>
-                  )}
-                </select>
+            <div className="space-y-2 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#404942]">
+                  نوع النشاط / القسم *
+                </label>
+                {selectedCategoryObj?.name && (
+                  <span className="text-[11px] font-bold text-[#0f5132] bg-[#e6f4ec] px-2.5 py-1 rounded-xl">
+                    المختار: {selectedCategoryObj.name}
+                  </span>
+                )}
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-[#404942]">المنطقة أو القرية *</label>
-                <input
-                  type="text"
-                  required
-                  list="abuhoms-areas-suggestions"
-                  value={area}
-                  onChange={(e) => setArea(e.target.value)}
-                  placeholder="اكتب اسم المنطقة أو القرية أو العزبة بنفسك *"
-                  className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
-                />
-                <datalist id="abuhoms-areas-suggestions">
-                  {areasList.map((a) => (
-                    <option key={a} value={a} />
-                  ))}
-                </datalist>
+              <div
+                role="group"
+                aria-label="نوع النشاط أو القسم"
+                className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 w-full"
+              >
+                {safeCategories.map((c) => {
+                  const isSelected = c.slug === categorySlug;
+                  return (
+                    <button
+                      key={c.id || c.slug}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        userTouchedCategoryRef.current = true;
+                        setCategorySlug(c.slug);
+                      }}
+                      className={`w-full min-w-0 min-h-[48px] p-3 rounded-2xl border transition-all flex flex-col items-center justify-center gap-2 cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#e6f4ec] border-[#0f5132] text-[#003820] ring-2 ring-[#0f5132]/20 shadow-sm'
+                          : 'bg-[#f7faf8] border-[#e4ece7] text-[#181c1c] hover:border-[#0f5132]/40 hover:bg-white'
+                      }`}
+                    >
+                      <DynamicCategoryIcon
+                        iconKey={c.iconKey || 'store'}
+                        imageUrl={c.imageUrl}
+                        bgColor={c.bgColor}
+                        iconColor={c.iconColor}
+                        size="sm"
+                      />
+                      <span className="w-full whitespace-normal text-center leading-snug text-xs sm:text-sm font-bold break-words">
+                        {c.name || c.slug}
+                      </span>
+                    </button>
+                  );
+                })}
+                {!safeCategories.some((c) => c.slug === categorySlug) && categorySlug && (
+                  <button
+                    type="button"
+                    aria-pressed="true"
+                    onClick={() => {
+                      userTouchedCategoryRef.current = true;
+                    }}
+                    className="w-full min-w-0 min-h-[48px] p-3 rounded-2xl border bg-[#e6f4ec] border-[#0f5132] text-[#003820] ring-2 ring-[#0f5132]/20 shadow-sm flex flex-col items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <DynamicCategoryIcon iconKey="store" size="sm" />
+                    <span className="w-full whitespace-normal text-center leading-snug text-xs sm:text-sm font-bold break-words">
+                      {categorySlug}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
+            <div className="space-y-1.5 min-w-0">
+              <label className="block text-xs font-semibold text-[#404942]">المنطقة أو القرية *</label>
+              <input
+                type="text"
+                required
+                list="abuhoms-areas-suggestions"
+                value={area}
+                onChange={(e) => setArea(e.target.value)}
+                placeholder="اكتب اسم المنطقة أو القرية أو العزبة بنفسك *"
+                className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
+              />
+              <datalist id="abuhoms-areas-suggestions">
+                {areasList.map((a) => (
+                  <option key={a} value={a} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[#404942]">
                   وصف النشاط وأهم الخدمات أو المنتجات *
                 </label>
-                <span className="text-[11px] font-semibold text-[#146c43]">إلزامي</span>
+                <span className="text-[11px] font-semibold text-[#146c43] shrink-0">إلزامي</span>
               </div>
               <textarea
                 required
@@ -1918,7 +1958,7 @@ export const SuggestPlacePage: React.FC = () => {
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="اكتب نبذة واضحة عن خدماتك ومنتجاتك ومميزات المكان (10 أحرف على الأقل) *"
-                className="w-full p-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
+                className="w-full min-w-0 p-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
               />
             </div>
           </div>
@@ -1926,9 +1966,9 @@ export const SuggestPlacePage: React.FC = () => {
 
         {/* 2. الصورة الرئيسية للمكان أو اللوجو (إلزامي) */}
         <FadeInUp delay={0.08}>
-          <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
+          <div className="w-full max-w-full min-w-0 bg-white border border-[#e4ece7] rounded-3xl p-4 sm:p-5 shadow-civic-1 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-bold text-[#003820]">2. صورة المكان أو اللوجو *</h2>
                 <p className="text-[11px] text-[#707971]">
                   ارفع صورة واضحة من جهازك لسرعة المراجعة والنشر
@@ -1940,7 +1980,7 @@ export const SuggestPlacePage: React.FC = () => {
             </div>
 
             {imageUrl ? (
-              <div className="space-y-2.5">
+              <div className="space-y-2.5 w-full min-w-0">
                 <div className="relative rounded-2xl overflow-hidden border border-[#e4ece7] bg-[#f7faf8]">
                   <img
                     src={imageUrl}
@@ -1948,16 +1988,16 @@ export const SuggestPlacePage: React.FC = () => {
                     className="w-full h-52 object-cover"
                   />
                   {uploadingMainImage && (
-                    <div className="absolute inset-0 bg-[#003820]/65 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-white">
+                    <div className="absolute inset-0 bg-[#003820]/65 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-white p-3 text-center">
                       <Loader2 size={28} className="animate-spin" />
                       <span className="text-xs font-bold">جارٍ رفع الصورة الجديدة...</span>
                     </div>
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <label className="min-h-[42px] px-3 rounded-xl bg-[#e6f4ec] hover:bg-[#d2ecdc] text-[#003820] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer">
-                    <RefreshCw size={14} />
-                    تغيير الصورة
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[#e6f4ec] hover:bg-[#d2ecdc] text-[#003820] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-normal text-center leading-snug cursor-pointer">
+                    <RefreshCw size={15} className="shrink-0" />
+                    <span>تغيير الصورة</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -1970,15 +2010,15 @@ export const SuggestPlacePage: React.FC = () => {
                     type="button"
                     disabled={uploadingMainImage}
                     onClick={() => setImageUrl('')}
-                    className="min-h-[42px] px-3 rounded-xl bg-[#ffdad6] hover:bg-[#ffc6bf] text-[#93000a] text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[#ffdad6] hover:bg-[#ffc6bf] text-[#93000a] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-normal text-center leading-snug disabled:opacity-50 cursor-pointer"
                   >
-                    <Trash2 size={14} />
-                    حذف الصورة
+                    <Trash2 size={15} className="shrink-0" />
+                    <span>حذف الصورة</span>
                   </button>
                 </div>
               </div>
             ) : (
-              <label className="flex flex-col items-center justify-center gap-2 min-h-[132px] rounded-2xl border-2 border-dashed border-[#9ff1bd] bg-[#f7faf8] hover:bg-[#e6f4ec]/50 cursor-pointer transition-colors p-4 text-center">
+              <label className="w-full flex flex-col items-center justify-center gap-2 min-h-[132px] rounded-2xl border-2 border-dashed border-[#9ff1bd] bg-[#f7faf8] hover:bg-[#e6f4ec]/50 cursor-pointer transition-colors p-4 text-center">
                 {uploadingMainImage ? (
                   <>
                     <Loader2 size={28} className="text-[#003820] animate-spin" />
@@ -1989,10 +2029,10 @@ export const SuggestPlacePage: React.FC = () => {
                 ) : (
                   <>
                     <Camera size={28} className="text-[#0f5132]" />
-                    <span className="text-xs font-bold text-[#003820]">
+                    <span className="text-xs sm:text-sm font-bold text-[#003820] whitespace-normal leading-snug">
                       اضغط لاختيار صورة واضحة للواجهة أو اللوجو
                     </span>
-                    <span className="text-[11px] text-[#707971]">
+                    <span className="text-[11px] text-[#707971] whitespace-normal leading-snug">
                       يتم رفع الصورة مباشرة من جهازك
                     </span>
                   </>
@@ -2012,9 +2052,9 @@ export const SuggestPlacePage: React.FC = () => {
         {/* 3. تفاصيل إضافية مخصصة حسب القسم */}
         {(isRestaurant || isMedical || isHero) && (
           <FadeInUp delay={0.1}>
-            <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-[#003820]">
+            <div className="w-full max-w-full min-w-0 bg-white border border-[#e4ece7] rounded-3xl p-4 sm:p-5 shadow-civic-1 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[#003820] min-w-0 flex-1">
                   {isRestaurant
                     ? '3. المينيو والتوصيل (للمطاعم والكافيهات)'
                     : isMedical
@@ -2028,8 +2068,8 @@ export const SuggestPlacePage: React.FC = () => {
 
               {isMedical && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-[#404942]">
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="block text-xs font-semibold text-[#404942]">
                       التخصص الطبي الدقيق *
                     </label>
                     <input
@@ -2038,11 +2078,11 @@ export const SuggestPlacePage: React.FC = () => {
                       value={specialty}
                       onChange={(e) => setSpecialty(e.target.value)}
                       placeholder="مثال: أطفال، باطنة، أسنان، نساء وتوليد *"
-                      className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
+                      className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
                     />
                   </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-[#404942]">
+                  <div className="space-y-1.5 min-w-0">
+                    <label className="block text-xs font-semibold text-[#404942]">
                       سعر الكشف بالجنيه (اختياري)
                     </label>
                     <input
@@ -2051,15 +2091,15 @@ export const SuggestPlacePage: React.FC = () => {
                       value={consultationFee}
                       onChange={(e) => setConsultationFee(e.target.value)}
                       placeholder="مثال: 200"
-                      className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
+                      className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
                     />
                   </div>
                 </div>
               )}
 
               {isHero && (
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#404942]">
+                <div className="space-y-1.5 min-w-0">
+                  <label className="block text-xs font-semibold text-[#404942]">
                     المهنة أو الحرفة *
                   </label>
                   <input
@@ -2068,20 +2108,20 @@ export const SuggestPlacePage: React.FC = () => {
                     value={specialty}
                     onChange={(e) => setSpecialty(e.target.value)}
                     placeholder="مثال: كهربائي منازل، سباك، نجار، فني تكييف *"
-                    className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
+                    className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
                   />
                 </div>
               )}
 
               {isRestaurant && (
-                <div className="space-y-3.5">
+                <div className="space-y-3.5 min-w-0">
                   <p className="text-xs text-[#404942] leading-relaxed">
                     للمطاعم والكافيهات يجب <strong>رفع صورة المينيو</strong> أو{' '}
                     <strong>كتابة أهم الأصناف والأسعار</strong> بالأسفل (أو كليهما).
                   </p>
 
                   {menuImageUrl ? (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5 w-full min-w-0">
                       <div className="relative rounded-2xl overflow-hidden border border-[#e4ece7] bg-[#f7faf8]">
                         <img
                           src={menuImageUrl}
@@ -2089,16 +2129,16 @@ export const SuggestPlacePage: React.FC = () => {
                           className="w-full h-48 object-cover"
                         />
                         {uploadingMenuImage && (
-                          <div className="absolute inset-0 bg-[#003820]/65 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-white">
+                          <div className="absolute inset-0 bg-[#003820]/65 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-white p-3 text-center">
                             <Loader2 size={24} className="animate-spin" />
                             <span className="text-xs font-bold">جارٍ رفع صورة المينيو الجديدة...</span>
                           </div>
                         )}
                       </div>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <label className="min-h-[40px] px-3 rounded-xl bg-[#e6f4ec] hover:bg-[#d2ecdc] text-[#003820] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer">
-                          <RefreshCw size={14} />
-                          تغيير صورة المينيو
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[#e6f4ec] hover:bg-[#d2ecdc] text-[#003820] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-normal text-center leading-snug cursor-pointer">
+                          <RefreshCw size={15} className="shrink-0" />
+                          <span>تغيير صورة المينيو</span>
                           <input
                             type="file"
                             accept="image/*"
@@ -2111,23 +2151,23 @@ export const SuggestPlacePage: React.FC = () => {
                           type="button"
                           disabled={uploadingMenuImage}
                           onClick={() => setMenuImageUrl('')}
-                          className="min-h-[40px] px-3 rounded-xl bg-[#ffdad6] hover:bg-[#ffc6bf] text-[#93000a] text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[#ffdad6] hover:bg-[#ffc6bf] text-[#93000a] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-normal text-center leading-snug disabled:opacity-50 cursor-pointer"
                         >
-                          <Trash2 size={14} />
-                          حذف صورة المينيو
+                          <Trash2 size={15} className="shrink-0" />
+                          <span>حذف صورة المينيو</span>
                         </button>
                       </div>
                     </div>
                   ) : (
-                    <label className="flex items-center justify-center gap-2 min-h-[56px] rounded-2xl border-2 border-dashed border-[#0f5132]/35 bg-[#f7faf8] hover:bg-[#e6f4ec]/50 cursor-pointer px-4 text-xs font-bold text-[#003820]">
+                    <label className="w-full flex flex-wrap items-center justify-center gap-2 min-h-[56px] rounded-2xl border-2 border-dashed border-[#0f5132]/35 bg-[#f7faf8] hover:bg-[#e6f4ec]/50 cursor-pointer px-4 py-3 text-xs sm:text-sm font-bold text-[#003820] text-center whitespace-normal leading-snug">
                       {uploadingMenuImage ? (
                         <>
-                          <Loader2 size={18} className="animate-spin" />
+                          <Loader2 size={18} className="animate-spin shrink-0" />
                           <span>جارٍ رفع صورة المينيو...</span>
                         </>
                       ) : (
                         <>
-                          <Upload size={18} />
+                          <Upload size={18} className="shrink-0" />
                           <span>رفع صورة المينيو (أو اكتب الأصناف والأسعار بالأسفل)</span>
                         </>
                       )}
@@ -2148,7 +2188,7 @@ export const SuggestPlacePage: React.FC = () => {
                     placeholder={
                       'اكتب أهم الأصناف والأسعار (صنف في كل سطر)، مثال:\nكشري كبير - 45 ج\nطاجن لحمة - 70 ج\nشاورما فراخ سوري - 65 ج'
                     }
-                    className="w-full p-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
+                    className="w-full min-w-0 p-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
                   />
 
                   <input
@@ -2156,7 +2196,7 @@ export const SuggestPlacePage: React.FC = () => {
                     value={deliveryFee}
                     onChange={(e) => setDeliveryFee(e.target.value)}
                     placeholder="سعر التوصيل (اختياري — مثال: 15 ج داخل البندر، 30 ج للقرى)"
-                    className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
+                    className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
                   />
                 </div>
               )}
@@ -2166,10 +2206,10 @@ export const SuggestPlacePage: React.FC = () => {
 
         {/* العنوان وأرقام التواصل والمواعيد */}
         <FadeInUp delay={0.12}>
-          <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-3.5">
+          <div className="w-full max-w-full min-w-0 bg-white border border-[#e4ece7] rounded-3xl p-4 sm:p-5 shadow-civic-1 space-y-3.5">
             <h2 className="text-sm font-bold text-[#003820]">العنوان وأرقام التواصل والمواعيد</h2>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-[#404942]">
+            <div className="space-y-1.5 min-w-0">
+              <label className="block text-xs font-semibold text-[#404942]">
                 العنوان التفصيلي للنشاط *
               </label>
               <input
@@ -2178,15 +2218,15 @@ export const SuggestPlacePage: React.FC = () => {
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="اكتب عنوانك التفصيلي بنفسك (الشارع، رقم العمارة، بجوار...) *"
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
+                className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
               />
             </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-[#404942] inline-flex items-center gap-1.5">
-                  <MapPin size={14} className="text-[#0f5132]" />
-                  <span>رابط موقع النشاط على خرائط جوجل (اختياري)</span>
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#404942] inline-flex items-center gap-1.5 min-w-0">
+                  <MapPin size={14} className="text-[#0f5132] shrink-0" />
+                  <span className="break-words">رابط موقع النشاط على خرائط جوجل (اختياري)</span>
                 </label>
                 {(() => {
                   const preview = parseGoogleMapsInput(mapsUrl);
@@ -2196,7 +2236,7 @@ export const SuggestPlacePage: React.FC = () => {
                       href={preview.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-[11px] font-bold text-[#0f5132] hover:underline inline-flex items-center gap-1"
+                      className="text-[11px] font-bold text-[#0f5132] hover:underline inline-flex items-center gap-1 shrink-0"
                     >
                       <span>معاينة</span>
                       <ExternalLink size={12} />
@@ -2210,35 +2250,47 @@ export const SuggestPlacePage: React.FC = () => {
                 value={mapsUrl}
                 onChange={(e) => setMapsUrl(e.target.value)}
                 placeholder="https://maps.app.goo.gl/..."
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm text-left font-mono"
+                className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base text-left font-mono"
               />
-              <p className="text-[11px] text-[#707971]">
+              <p className="text-[11px] text-[#707971] leading-relaxed">
                 افتح موقعك في خرائط جوجل (Google Maps) واضغط «مشاركة» ثم «نسخ الرابط» والصقه هنا.
               </p>
             </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="tel"
-                required
-                dir="ltr"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="رقم الهاتف للاتصال *"
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm text-right"
-              />
-              <input
-                type="tel"
-                dir="ltr"
-                value={whatsapp}
-                onChange={(e) => setWhatsapp(e.target.value)}
-                placeholder="رقم الواتساب (اختياري)"
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm text-right"
-              />
+              <div className="space-y-1.5 min-w-0">
+                <label className="block text-xs font-semibold text-[#404942]">
+                  رقم الهاتف للاتصال *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  dir="ltr"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="رقم الهاتف للاتصال *"
+                  className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base text-right"
+                />
+              </div>
+              <div className="space-y-1.5 min-w-0">
+                <label className="block text-xs font-semibold text-[#404942]">
+                  رقم الواتساب (اختياري)
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={whatsapp}
+                  onChange={(e) => setWhatsapp(e.target.value)}
+                  placeholder="رقم الواتساب (اختياري)"
+                  className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base text-right"
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
+
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[#404942]">مواعيد العمل *</label>
-                <span className="text-[11px] font-semibold text-[#146c43]">إلزامي</span>
+                <span className="text-[11px] font-semibold text-[#146c43] shrink-0">إلزامي</span>
               </div>
               <input
                 type="text"
@@ -2246,7 +2298,7 @@ export const SuggestPlacePage: React.FC = () => {
                 value={hours}
                 onChange={(e) => setHours(e.target.value)}
                 placeholder="مثال: يومياً من 9 صباحاً حتى 11 مساءً (أو مفتوح 24 ساعة) *"
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
+                className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
               />
             </div>
           </div>
@@ -2254,26 +2306,34 @@ export const SuggestPlacePage: React.FC = () => {
 
         {/* بيانات المتابعة */}
         <FadeInUp delay={0.14}>
-          <div className="bg-white border border-[#e4ece7] rounded-3xl p-5 shadow-civic-1 space-y-3.5">
+          <div className="w-full max-w-full min-w-0 bg-white border border-[#e4ece7] rounded-3xl p-4 sm:p-5 shadow-civic-1 space-y-3.5">
             <h2 className="text-sm font-bold text-[#003820]">بياناتك للمتابعة (بدون إنشاء حساب)</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                required
-                value={submitterName}
-                onChange={(e) => setSubmitterName(e.target.value)}
-                placeholder="اسمك الكريم *"
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm"
-              />
-              <input
-                type="tel"
-                required
-                dir="ltr"
-                value={submitterPhone}
-                onChange={(e) => setSubmitterPhone(e.target.value)}
-                placeholder="رقم هاتفك للتأكيد *"
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-sm text-right"
-              />
+              <div className="space-y-1.5 min-w-0">
+                <label className="block text-xs font-semibold text-[#404942]">اسمك الكريم *</label>
+                <input
+                  type="text"
+                  required
+                  value={submitterName}
+                  onChange={(e) => setSubmitterName(e.target.value)}
+                  placeholder="اسمك الكريم *"
+                  className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base"
+                />
+              </div>
+              <div className="space-y-1.5 min-w-0">
+                <label className="block text-xs font-semibold text-[#404942]">
+                  رقم هاتفك للتأكيد *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  dir="ltr"
+                  value={submitterPhone}
+                  onChange={(e) => setSubmitterPhone(e.target.value)}
+                  placeholder="رقم هاتفك للتأكيد *"
+                  className="w-full min-w-0 min-h-[48px] px-4 rounded-2xl bg-[#f7faf8] border border-[#d7dbd9] focus:border-[#0f5132] outline-none text-base text-right"
+                />
+              </div>
             </div>
           </div>
         </FadeInUp>
@@ -2281,33 +2341,41 @@ export const SuggestPlacePage: React.FC = () => {
         {submitError && (
           <div
             role="alert"
-            className="p-4 rounded-2xl bg-[#ffdad6] border border-[#ffb4ab] text-[#93000a] text-xs font-bold leading-relaxed flex items-start gap-2.5"
+            className="w-full max-w-full min-w-0 p-4 rounded-2xl bg-[#ffdad6] border border-[#ffb4ab] text-[#93000a] text-xs font-bold leading-relaxed flex items-start gap-2.5"
           >
             <AlertTriangle size={18} className="shrink-0 mt-0.5" />
-            <span>{submitError}</span>
+            <span className="min-w-0 flex-1 break-words">{submitError}</span>
           </div>
         )}
 
         <FadeInUp delay={0.18}>
-          <button
-            type="submit"
-            disabled={submitting || isUploadingAnyImage}
-            className="w-full min-h-[52px] bg-[#003820] hover:bg-[#0f5132] text-white font-bold text-sm rounded-2xl shadow-civic-2 active:scale-95 transition-all disabled:opacity-60 inline-flex items-center justify-center gap-2"
-          >
-            {isUploadingAnyImage ? (
-              <>
-                <Loader2 size={18} className="animate-spin" />
-                <span>جارٍ رفع الصورة... يرجى الانتظار</span>
-              </>
-            ) : submitting ? (
-              <>
-                <Loader2 size={18} className="animate-spin" />
-                <span>جارٍ إرسال الطلب...</span>
-              </>
-            ) : (
-              <span>إرسال الطلب المكتمل للاعتماد مجاناً</span>
-            )}
-          </button>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
+            <button
+              type="submit"
+              disabled={submitting || isUploadingAnyImage}
+              className="w-full sm:w-auto sm:flex-1 min-h-[48px] px-5 py-3 bg-[#003820] hover:bg-[#0f5132] text-white font-bold text-base rounded-2xl shadow-civic-2 active:scale-95 transition-all disabled:opacity-60 inline-flex items-center justify-center gap-2 whitespace-normal text-center leading-snug cursor-pointer"
+            >
+              {isUploadingAnyImage ? (
+                <>
+                  <Loader2 size={18} className="animate-spin shrink-0" />
+                  <span>جارٍ رفع الصورة... يرجى الانتظار</span>
+                </>
+              ) : submitting ? (
+                <>
+                  <Loader2 size={18} className="animate-spin shrink-0" />
+                  <span>جارٍ إرسال الطلب...</span>
+                </>
+              ) : (
+                <span>إرسال الطلب المكتمل للاعتماد مجاناً</span>
+              )}
+            </button>
+            <Link
+              to="/more"
+              className="w-full sm:w-auto min-h-[44px] px-5 py-3 rounded-2xl bg-white border border-[#d7dbd9] hover:border-[#0f5132]/40 text-[#404942] font-bold text-sm sm:text-base inline-flex items-center justify-center whitespace-normal text-center leading-snug"
+            >
+              إلغاء والعودة
+            </Link>
+          </div>
         </FadeInUp>
       </form>
     </StackLayout>

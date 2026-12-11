@@ -124,10 +124,10 @@ export const PublicRootLayout: React.FC<{
       : `${settings.visitsCount} زيارة`;
 
   return (
-    <div className="min-h-screen bg-[#f7faf8] text-[#181c1c] flex flex-col">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#f7faf8] text-[#181c1c] flex flex-col">
       {/* Unified Dual Floating Pill Header (v3.1) */}
-      <header className="sticky top-0 z-30 bg-[#f7faf8]/90 backdrop-blur-md border-b border-[#e4ece7]/70">
-        <div className="max-w-6xl mx-auto px-4 py-2.5 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 w-full max-w-full overflow-x-hidden bg-[#f7faf8]/90 backdrop-blur-md border-b border-[#e4ece7]/70">
+        <div className="max-w-6xl w-full min-w-0 mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 sm:gap-3">
           {/* Right Capsule: Brand Mark (5 quick taps opens /admin) */}
           <Link
             to="/home"
@@ -178,7 +178,11 @@ export const PublicRootLayout: React.FC<{
       </header>
 
       {/* Main Content Area — smooth route transition */}
-      <main className={`flex-1 w-full max-w-6xl mx-auto px-4 pt-4 ${hideBottomBar ? 'pb-10' : 'pb-28 md:pb-12'}`}>
+      <main
+        className={`flex-1 w-full max-w-6xl min-w-0 mx-auto px-4 pt-4 overflow-x-hidden ${
+          hideBottomBar ? 'pb-10' : 'pb-28 md:pb-12'
+        }`}
+      >
         <PageTransition routeKey={location.pathname}>{children}</PageTransition>
       </main>
 
@@ -244,10 +248,10 @@ export const StackLayout: React.FC<{
   const location = useLocation();
 
   return (
-    <div className="min-h-screen bg-[#f7faf8] text-[#181c1c] flex flex-col">
-      <header className="sticky top-0 z-30 bg-[#f7faf8]/95 backdrop-blur-md border-b border-[#e4ece7]">
-        <div className="max-w-4xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-[#f7faf8] text-[#181c1c] flex flex-col">
+      <header className="sticky top-0 z-30 w-full max-w-full overflow-x-hidden bg-[#f7faf8]/95 backdrop-blur-md border-b border-[#e4ece7]">
+        <div className="max-w-4xl w-full min-w-0 mx-auto px-4 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <motion.button
               type="button"
               whileHover={{ scale: 1.05, x: 2 }}
@@ -259,7 +263,7 @@ export const StackLayout: React.FC<{
             >
               <ChevronRight size={22} />
             </motion.button>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h1 className="text-base sm:text-lg font-bold text-[#181c1c] truncate">{title}</h1>
               {subtitle && <p className="text-xs text-[#404942] truncate">{subtitle}</p>}
             </div>
@@ -267,7 +271,7 @@ export const StackLayout: React.FC<{
           {rightAction && <div className="shrink-0 flex items-center gap-2">{rightAction}</div>}
         </div>
       </header>
-      <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-5 pb-12">
+      <main className="flex-1 w-full max-w-4xl min-w-0 mx-auto px-4 py-5 pb-12 overflow-x-hidden">
         <PageTransition routeKey={location.pathname}>{children}</PageTransition>
       </main>
       <FloatingScrollTopButton hasBottomBar={false} />
